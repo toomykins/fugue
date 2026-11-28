@@ -161,6 +161,16 @@ private slots:
         QCOMPARE(RscStore::pathFor("/x", 0x0000000au), std::string("/x/00/0000000a"));
     }
 
+    void serverDir_keys_the_store_by_host_and_port() {
+        // Each server gets its own subdir, so bytes one server plants under a (CRC-32) id cannot be served to another.
+        QCOMPARE(RscStore::serverDir("/x/rsc", "game.example.net", 7777), std::string("/x/rsc/game.example.net_7777"));
+        QVERIFY(RscStore::serverDir("/x/rsc", "a.host", 1) != RscStore::serverDir("/x/rsc", "b.host", 1));
+        QVERIFY(RscStore::serverDir("/x/rsc", "h", 1) != RscStore::serverDir("/x/rsc", "h", 2));
+        // Slashes (the only way to escape the base dir) become "_"; dots are kept, so ".." cannot form a path segment.
+        QCOMPARE(RscStore::serverDir("/x/rsc", "../../etc", 0), std::string("/x/rsc/.._.._etc_0"));
+        QCOMPARE(RscStore::serverDir("", "h", 1), std::string());
+    }
+
     void put_refuses_bytes_that_do_not_hash() {
         QTemporaryDir td;
         RscStore s(td.path().toStdString());

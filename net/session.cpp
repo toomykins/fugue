@@ -43,11 +43,14 @@ Session::Session(SessionConfig cfg, Log log) : cfg_(std::move(cfg)), log_(std::m
 
 void Session::resetResources() {
     // Resource cache: an explicit rscDir wins; else an explicit stateDir keeps it under that dir; else the
-    // $HOME/.fugue/rsc.
-    std::string rsc = !cfg_.rscDir.empty()    ? cfg_.rscDir
-                      : cfg_.stateDirExplicit ? cfg_.stateDir + "/rsc"
-                                              : RscStore::defaultDir();
-    if (rsc.empty()) rsc = cfg_.stateDir + "/rsc";
+    // $HOME/.fugue/rsc. The store is then keyed by server (serverDir): the resID is a CRC-32 a server can collide on
+    // purpose, so a cache shared across servers would let one plant bytes a second serves. Dedup across servers is
+    // given up for that.
+    std::string base = !cfg_.rscDir.empty()    ? cfg_.rscDir
+                       : cfg_.stateDirExplicit ? cfg_.stateDir + "/rsc"
+                                               : RscStore::defaultDir();
+    if (base.empty()) base = cfg_.stateDir + "/rsc";
+    std::string rsc = RscStore::serverDir(base, cfg_.host, cfg_.port);
     res_ = std::make_unique<ResourcePump>(
         rsc, [this](uint16_t t, ByteSpan b) { return sendFrame(t, b); }, [this](const std::string& s) { logf(s); });
     resReported_.clear();

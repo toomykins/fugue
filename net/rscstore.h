@@ -7,9 +7,10 @@
 //   place, so an interrupted write leaves no entry. Names that are not 8 hex digits and shards that are not 2 hex
 //   digits are ignored, never deleted. Default cap 1 GiB; eviction is least-recently-used (mtime) down to 90% of it.
 //
-// KEY = resID = CRC-32/XFER over the file bytes, so an entry is never stale and can be shared across worlds. put()
-// refuses bytes that do not hash to the id, and get() re-hashes every read and deletes a file that fails. A name is
-// best-effort metadata: "" means unknown.
+// KEY = resID = CRC-32/XFER over the file bytes, so an entry is never stale within a store. put() refuses bytes that do
+// not hash to the id, and get() re-hashes every read and deletes a file that fails. A name is best-effort metadata: ""
+// means unknown. CRC-32 is not collision-resistant, so a store is NOT shared across servers (serverDir() keys it by
+// host:port): a shared store would let one server plant bytes under an id a second server then serves from cache.
 //
 // Not thread-safe (one owner, like ResourcePump). Never touches ~/.byond/cache, an encrypted envelope this client
 // can neither verify nor write.
@@ -43,6 +44,10 @@ public:
     static std::string pathFor(const std::string& dir, uint32_t id);
     // $HOME/.fugue/rsc ("" when HOME is unset - the caller then runs without a cache).
     static std::string defaultDir();
+    // Per-server subdirectory of `base`: "<base>/<host>_<port>", host sanitized to [A-Za-z0-9._-]. The resID is a
+    // CRC-32, which a server can collide on purpose, so a shared cache lets one server plant bytes a second serves
+    // (poisoning its HTML/JS). Keying the store by server removes that; dedup across servers is given up for it.
+    static std::string serverDir(const std::string& base, const std::string& host, int port);
 
     // Index lookup only: no read, no verification (optimistic).
     bool has(uint32_t id) const { return index_.count(id) != 0; }

@@ -55,6 +55,16 @@ std::string RscStore::defaultDir() {
     return h.empty() ? std::string() : h + "/.fugue/rsc";
 }
 
+std::string RscStore::serverDir(const std::string& base, const std::string& host, int port) {
+    if (base.empty()) return base;
+    std::string key = host + "_" + std::to_string(port);
+    for (char& c : key)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
+              c == '_'))
+            c = '_';
+    return base + "/" + key;
+}
+
 RscStore::RscStore(std::string dir, int64_t capBytes)
     : dir_(std::move(dir)), cap_(capBytes > 0 ? capBytes : kDefaultCapBytes) {
     if (dir_.empty() || !mkdirs(dir_)) return;

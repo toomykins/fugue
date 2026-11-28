@@ -76,11 +76,13 @@ A world ships its icons, sounds and HTML assets in a resource file that the serv
 Fugue keeps what it receives in an on-disk cache (`net/rscstore`) so a second join downloads nothing.
 
 * The cache is content-addressed by BYOND's own resource id, a CRC-32 over the file bytes. A store refuses bytes that do
-  not hash to the id and deletes a file that fails re-hashing, so an entry cannot go stale, is shared by every world and
-  server that sends the same file, and cannot be poisoned.
-* Layout: `<dir>/<2 hex>/<8 hex>` holds the raw bytes and a `names` sidecar maps ids to names. Directories are mode 0700
-  and files 0600, writes go to a temporary file renamed into place, and the cache is trimmed to 1 GiB by least recent
-  use. The location is `--rsc-dir`, else `<--state-dir>/rsc`, else `$HOME/.fugue/rsc`.
+  not hash to the id and deletes a file that fails re-hashing, so an entry cannot go stale, and is shared by every world
+  on the same server that sends the same file. Because a CRC-32 is not collision-resistant, a store is **not** shared
+  across servers: each server gets its own store (keyed by `host:port`), so one server cannot plant bytes under an id a
+  second server would then serve from cache.
+* Layout: `<dir>/<host>_<port>/<2 hex>/<8 hex>` holds the raw bytes and a `names` sidecar maps ids to names. Directories
+  are mode 0700 and files 0600, writes go to a temporary file renamed into place, and each server's cache is trimmed to
+  1 GiB by least recent use. The base location is `--rsc-dir`, else `<--state-dir>/rsc`, else `$HOME/.fugue/rsc`.
 * A warm join declares only what the cache lacks. An entry with no recorded name is still declared, because the
   server's offer is the only source of the name a `browse_rsc` page refers to.
 
