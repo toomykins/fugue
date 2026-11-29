@@ -92,10 +92,12 @@ struct IconStart {
     int64_t ns = 0;
 };
 
-// An appearance: the decoded record, and the resync tick of its last S2C::Appearance (model/appgc.h).
+// An appearance: the decoded record, the resync tick of its last S2C::Appearance, and the last tick a held reference
+// was seen to reach it (model/appgc.h).
 struct Appearance {
     proto::Appearance fields;
     uint64_t namedTick = 0;
+    uint64_t heldTick = 0;
     // Root sight-blocking opacity: bit 0 of the packed flags (not icon alpha or density).
     bool opaque() const { return (fields.appearanceFlags & 1u) != 0; }
     // vars 0x02 carries luminosity 1..6 and a complete appearance without it has luminosity 0 (stock differential
