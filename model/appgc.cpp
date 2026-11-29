@@ -67,7 +67,7 @@ void AppearanceGc::collect(Session& s, std::vector<ResyncFrame>& out) {
     collectAppearanceRoots(s, roots);
     std::vector<uint32_t> dead;
     for (const auto& [id, a] : w.appearances)
-        if (!roots.count(id) && tick - a.namedTick >= kAppIdleTicks) dead.push_back(id);
+        if (!roots.count(id) && tick - std::max(a.namedTick, a.heldTick) >= kAppIdleTicks) dead.push_back(id);
     if (dead.size() <= kAppGcMinFree) return;
     for (uint32_t id : dead) {
         w.appearances.erase(id);
@@ -92,12 +92,15 @@ std::vector<ResyncFrame> AppearanceGc::step(Session& s) {
     const uint64_t tick = w.resync.tick;
     if (tick - lastGcTick_ >= kAppMinGcGap && (tick - lastGcTick_ >= 1024 || w.resync.appearances - gcApps_ > 500))
         collect(s, out);
-    if (erasedTotal_ == 0 || tick - lastScanTick_ < kAppScanTicks) return out;
+    if (tick - lastScanTick_ < kAppScanTicks) return out;
     lastScanTick_ = tick;
-    // A held reference whose appearance is absent, on two scans running, is built blank in stock and polled. (One scan
-    // would also poll a bind that arrives a frame ahead of its Appearance.)
     std::unordered_set<uint32_t> roots;
     collectAppearanceRoots(s, roots);
+    for (uint32_t id : roots)
+        if (auto it = w.appearances.find(id); it != w.appearances.end()) it->second.heldTick = tick;
+    if (erasedTotal_ == 0) return out;
+    // A held reference whose appearance is absent, on two scans running, is built blank in stock and polled. (One scan
+    // would also poll a bind that arrives a frame ahead of its Appearance.)
     std::set<uint32_t> missing;
     for (auto it = goneIds_.begin(); it != goneIds_.end();)
         it = w.appearances.count(*it) ? goneIds_.erase(it) : std::next(it);

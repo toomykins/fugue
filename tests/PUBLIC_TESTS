@@ -125,6 +125,7 @@ shell/tests/visanim_test.cpp
 shell/tests/viscontents_test.cpp
 shell/tests/vismaterialfixture.h
 tests/appearancejson.h
+tests/appgc_test.cpp
 tests/child_sizing_test.cpp
 tests/fonfile.h
 tests/gdifon_test.cpp
