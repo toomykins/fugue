@@ -52,7 +52,7 @@ bool resolveClientArgv(const std::string& explicitIn, const CheckOptions& opt, s
 struct CacheStats {
     long long files = 0, bytes = 0, capBytes = net::RscStore::kDefaultCapBytes;
 };  // the client's cap
-CacheStats scanRscCache(const std::string& dir);  // the cache scan's rule: <2-hex>/<8-hex> files
+CacheStats scanRscCache(const std::string& dir);  // every server's store under dir (RscStore::usage)
 std::string rscDir();                             // ~/.fugue/rsc
 
 // `fugue-qt pager -list` text, exactly.

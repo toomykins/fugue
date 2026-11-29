@@ -77,13 +77,15 @@ private slots:
         h.put(".fugue/rsc/ab/abcdef01", QByteArray(2048, 'x'));
         h.put(".fugue/rsc/ab/notahash", "zz");
         h.put(".fugue/rsc/abc/abcdef02", "zz");
+        h.put(".fugue/rsc/game.example_7777/ab/abcdef03", QByteArray(1024, 'y'));  // a server's own store
+        h.put(".fugue/rsc/notes/ab/abcdef04", "zz");                               // not a store
         auto cs = scanRscCache(rscDir());
-        QCOMPARE(cs.files, 1LL);
-        QCOMPARE(cs.bytes, 2048LL);
+        QCOMPARE(cs.files, 2LL);
+        QCOMPARE(cs.bytes, 3072LL);
         // -list prints what the scan knows and the client's own cap; per-session counters are not on disk.
         account::Config cfg;
         const QString list = QString::fromStdString(renderList(cfg, check(cfg)));
-        QVERIFY2(list.endsWith("rsc cache: 1 file, 0.0 MiB of 1024 MiB cap\n"), qPrintable(list));
+        QVERIFY2(list.endsWith("rsc cache: 2 files, 0.0 MiB of 1024 MiB cap\n"), qPrintable(list));
     }
     // The warm-up output, as app/prefetchmode.cpp and net/prefetch.cpp print it.
     void warmLinesParse() {

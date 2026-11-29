@@ -101,12 +101,6 @@ bool resolveClient(const std::string& explicitIn, const CheckOptions& opt, std::
     return false;
 }
 
-bool isHex8(const std::string& n) {
-    if (n.size() != 8) return false;
-    for (char c : n)
-        if (!std::isxdigit((unsigned char)c)) return false;
-    return true;
-}
 }  // namespace
 
 bool resolveClientArgv(const std::string& explicitIn, const CheckOptions& opt, std::vector<std::string>* argv,
@@ -216,20 +210,10 @@ std::string rscDir() {
 
 CacheStats scanRscCache(const std::string& dir) {
     CacheStats cs;
-    namespace fs = std::filesystem;
-    std::error_code ec;
-    for (fs::directory_iterator sh(dir, ec), end; !ec && sh != end; sh.increment(ec)) {
-        std::error_code e2;
-        if (sh->path().filename().string().size() != 2 || !sh->is_directory(e2)) continue;
-        for (fs::directory_iterator f(sh->path(), e2), fend; !e2 && f != fend; f.increment(e2)) {
-            if (!isHex8(f->path().filename().string())) continue;
-            std::error_code e3;
-            auto size = f->file_size(e3);
-            if (e3) continue;
-            cs.files++;
-            cs.bytes += size;
-        }
-    }
+    uint64_t files = 0, bytes = 0;
+    net::RscStore::usage(dir, files, bytes);
+    cs.files = (long long)files;
+    cs.bytes = (long long)bytes;
     return cs;
 }
 

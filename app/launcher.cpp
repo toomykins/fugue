@@ -63,7 +63,7 @@ const char* kPagerUsage =
     "  -account <key>      BYOND key to play as for this run (empty = guest)\n"
     "  -hub                with -join: the target is hub-registered (a saved favourite remembers its own answer)\n"
     "  -dry-run            with -join: print the command that WOULD run and exit\n"
-    "  -warm               with -join: pull the world's whole resource list into the shared ~/.fugue/rsc cache and "
+    "  -warm               with -join: pull the world's whole resource list into that server's ~/.fugue/rsc store and "
     "exit (no window)\n"
     "  -list               print the saved server list and this box's readiness checklist, then exit\n"
     "  -login              sign in: fetch the account's key block from the hub (password: $FUGUE_BYOND_PASSWORD or "

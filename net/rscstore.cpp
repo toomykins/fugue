@@ -33,6 +33,59 @@ bool parseId(const std::string& s, uint32_t& out) {
     return true;
 }
 bool parseShard(const std::string& s) { return s.size() == 2 && hexVal(s[0]) >= 0 && hexVal(s[1]) >= 0; }
+// A serverDir() name: [a-z0-9._-]+ ending in "_<port digits>". Anything else under the base is not ours.
+bool isServerDirName(const std::string& s) {
+    size_t u = s.rfind('_');
+    if (u == std::string::npos || u == 0 || u + 1 == s.size()) return false;
+    for (size_t i = u + 1; i < s.size(); i++)
+        if (s[i] < '0' || s[i] > '9') return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) return false;
+    return true;
+}
+template <class F>
+void forEachServerDir(const std::string& base, F f) {
+    std::error_code ec;
+    for (fs::directory_iterator d(base, ec), end; !ec && d != end; d.increment(ec)) {
+        std::error_code e2;
+        if (d->is_directory(e2) && isServerDirName(d->path().filename().string())) f(d->path().string());
+    }
+}
+template <class F>
+void forEachEntry(const std::string& dir, F f) {
+    std::error_code ec;
+    for (fs::directory_iterator sh(dir, ec), end; !ec && sh != end; sh.increment(ec)) {
+        std::error_code e2;
+        if (!sh->is_directory(e2) || !parseShard(sh->path().filename().string())) continue;
+        for (fs::directory_iterator f2(sh->path(), e2), fend; !e2 && f2 != fend; f2.increment(e2)) {
+            uint32_t id;
+            if (parseId(f2->path().filename().string(), id)) f(*f2);
+        }
+    }
+}
+// One store's entries and names log; a shard left empty is removed.
+void clearStore(const std::string& dir, uint64_t& nf, uint64_t& nb) {
+    std::error_code ec;
+    for (fs::directory_iterator sh(dir, ec), end; !ec && sh != end; sh.increment(ec)) {
+        std::error_code e2;
+        if (!sh->is_directory(e2) || !parseShard(sh->path().filename().string())) continue;
+        size_t total = 0, removed = 0;
+        for (fs::directory_iterator f(sh->path(), e2), fend; !e2 && f != fend; f.increment(e2)) {
+            total++;
+            uint32_t id;
+            if (!parseId(f->path().filename().string(), id)) continue;
+            std::error_code e3;
+            auto sz = f->file_size(e3);
+            if (platform::unlink(f->path().string().c_str()) == 0) {
+                nf++;
+                nb += sz;
+                removed++;
+            }
+        }
+        if (removed == total) fs::remove(sh->path(), e2);
+    }
+    platform::unlink((dir + "/names").c_str());
+}
 
 // mkdir -p with mode 0700.
 bool mkdirs(const std::string& p) {
@@ -58,10 +111,10 @@ std::string RscStore::defaultDir() {
 std::string RscStore::serverDir(const std::string& base, const std::string& host, int port) {
     if (base.empty()) return base;
     std::string key = host + "_" + std::to_string(port);
-    for (char& c : key)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' ||
-              c == '_'))
-            c = '_';
+    for (char& c : key) {
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');  // host names are case-insensitive
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_')) c = '_';
+    }
     return base + "/" + key;
 }
 
@@ -238,48 +291,69 @@ RscStoreStats RscStore::stats() const {
     return s;
 }
 
-void RscStore::usage(const std::string& dir, uint64_t& files, uint64_t& bytes) {
+void RscStore::usage(const std::string& base, uint64_t& files, uint64_t& bytes) {
     files = bytes = 0;
-    std::error_code ec;
-    for (fs::directory_iterator sh(dir, ec), end; !ec && sh != end; sh.increment(ec)) {
-        std::error_code e2;
-        if (!sh->is_directory(e2) || !parseShard(sh->path().filename().string())) continue;
-        for (fs::directory_iterator f(sh->path(), e2), fend; !e2 && f != fend; f.increment(e2)) {
-            uint32_t id;
-            if (!parseId(f->path().filename().string(), id)) continue;
-            std::error_code e3;
-            auto sz = f->file_size(e3);
-            if (e3) continue;
-            files++;
-            bytes += sz;
-        }
-    }
+    auto count = [&](const fs::directory_entry& e) {
+        std::error_code ec;
+        auto sz = e.file_size(ec);
+        if (ec) return;
+        files++;
+        bytes += sz;
+    };
+    forEachEntry(base, count);
+    forEachServerDir(base, [&](const std::string& d) { forEachEntry(d, count); });
 }
 
-void RscStore::clear(const std::string& dir, uint64_t* files, uint64_t* bytes) {
+void RscStore::clear(const std::string& base, uint64_t* files, uint64_t* bytes) {
     uint64_t nf = 0, nb = 0;
-    std::error_code ec;
-    for (fs::directory_iterator sh(dir, ec), end; !ec && sh != end; sh.increment(ec)) {
-        std::error_code e2;
-        if (!sh->is_directory(e2) || !parseShard(sh->path().filename().string())) continue;
-        size_t total = 0, removed = 0;
-        for (fs::directory_iterator f(sh->path(), e2), fend; !e2 && f != fend; f.increment(e2)) {
-            total++;
-            uint32_t id;
-            if (!parseId(f->path().filename().string(), id)) continue;
-            std::error_code e3;
-            auto sz = f->file_size(e3);
-            if (platform::unlink(f->path().string().c_str()) == 0) {
-                nf++;
-                nb += sz;
-                removed++;
-            }
-        }
-        if (removed == total) fs::remove(sh->path(), e2);
-    }
-    platform::unlink((dir + "/names").c_str());
+    clearStore(base, nf, nb);
+    forEachServerDir(base, [&](const std::string& d) {
+        clearStore(d, nf, nb);
+        std::error_code ec;
+        fs::remove(d, ec);  // only if nothing else is left in it
+    });
     if (files) *files = nf;
     if (bytes) *bytes = nb;
+}
+
+int64_t RscStore::shareCap(const std::string& base, const std::string& dir, int64_t capBytes) {
+    const int64_t cap = capBytes > 0 ? capBytes : kDefaultCapBytes;
+    if (base.empty()) return cap;
+    // The shared layout of earlier versions: nothing reads it now, and it may hold bytes another server planted.
+    uint64_t lf = 0, lb = 0;
+    clearStore(base, lf, lb);
+
+    struct File {
+        time_t used;
+        int64_t size;
+        std::string path;
+        bool mine;
+    };
+    std::vector<File> all;
+    int64_t total = 0;
+    forEachServerDir(base, [&](const std::string& d) {
+        const bool mine = fs::path(d).filename() == fs::path(dir).filename();
+        forEachEntry(d, [&](const fs::directory_entry& e) {
+            struct stat sb;
+            if (::stat(e.path().string().c_str(), &sb) != 0) return;
+            all.push_back({sb.st_mtime, int64_t(sb.st_size), e.path().string(), mine});
+            total += sb.st_size;
+        });
+    });
+    if (total > cap) {
+        std::sort(all.begin(), all.end(), [](const File& a, const File& b) { return a.used < b.used; });
+        const int64_t target = int64_t(double(cap) * kEvictTarget);
+        for (auto& f : all) {
+            if (total <= target) break;
+            if (platform::unlink(f.path.c_str()) != 0) continue;
+            total -= f.size;
+            f.size = 0;
+        }
+    }
+    int64_t others = 0;
+    for (auto& f : all)
+        if (!f.mine) others += f.size;
+    return cap - others;
 }
 
 }  // namespace fugue::net

@@ -2,7 +2,7 @@
 // Removes exactly:
 //   ~/.fugue/identity-*        every cached sign-in (account/store.h identityPath)
 //   ~/.fugue/qt/pager-guest    the remembered "Play as guest" choice (launch.h guestChoicePath)
-//   ~/.fugue/rsc               the shared resource cache, by RscStore::clear's rule (the client's default cache)
+//   ~/.fugue/rsc               every server's resource store, by RscStore::clear's rule (the client's default cache)
 //   ~/.fugue/web               the webview profile's storage (localStorage/IndexedDB/cache); its contents, not the dir.
 //                              Refused (with an error) while a live client holds <web>/.lock.
 //   ~/.fugue/cauth.txt         the login-certificate cache (net/cauth.h); the next login mints a fresh key

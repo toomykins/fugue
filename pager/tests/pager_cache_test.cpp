@@ -64,6 +64,8 @@ private slots:
         h.put(".fugue/rsc/ab/abcdef02", QByteArray(24, 'b'));
         h.put(".fugue/rsc/0c/0c000001", QByteArray(2048, 'c'));
         h.put(".fugue/rsc/names", "abcdef01 some.dmi\n");
+        h.put(".fugue/rsc/game.example_7777/ab/abcdef03", QByteArray(512, 'd'));  // a server's own store
+        h.put(".fugue/rsc/game.example_7777/names", "abcdef03\tpage.html\n");
         // kept: settings, machine identity, logs, macros, BYOND's own files, and anything not in the cache layout
         h.put(".fugue/pager.json", "{\"servers\":[]}\n");
         h.put(".fugue/byond-sid", "0123456789abcdef01234567\n");
@@ -84,12 +86,12 @@ private slots:
         QCOMPARE(QString::fromStdString(p.items[1].what), QString("Saved sign-in for somekey"));
         QCOMPARE(QString::fromStdString(p.items[2].path), h.p(".fugue/qt/pager-guest"));
         QCOMPARE(QString::fromStdString(p.items[3].path), h.p(".fugue/rsc"));
-        QCOMPARE(p.items[3].files, uint64_t(4));  // three resources + the names log
-        QCOMPARE(p.items[3].bytes, uint64_t(1000 + 24 + 2048 + 18));
+        QCOMPARE(p.items[3].files, uint64_t(5));  // four resources + the old names log
+        QCOMPARE(p.items[3].bytes, uint64_t(1000 + 24 + 2048 + 18 + 512));
         QCOMPARE(QString::fromStdString(p.items[4].path), h.p(".fugue/cauth.txt"));
         QCOMPARE(QString::fromStdString(p.items[4].what), QString("Saved server login keys"));
         const QString text = QString::fromStdString(describeClearCache(p));
-        QVERIFY2(text.contains("Downloaded game resources — 3.0 KiB in 4 files"), qPrintable(text));
+        QVERIFY2(text.contains("Downloaded game resources — 3.5 KiB in 5 files"), qPrintable(text));
         QVERIFY2(text.contains("Remembered \"Play as guest\" choice"), qPrintable(text));
         QVERIFY2(text.contains("Kept: your saved servers and settings (pager.json)"), qPrintable(text));
 
@@ -100,7 +102,7 @@ private slots:
         QCOMPARE(done.bytes(), p.bytes());
         for (auto rel : {".fugue/identity-other", ".fugue/identity-somekey", ".fugue/qt/pager-guest",
                          ".fugue/rsc/ab/abcdef01", ".fugue/rsc/ab/abcdef02", ".fugue/rsc/0c/0c000001",
-                         ".fugue/rsc/names", ".fugue/rsc/0c", ".fugue/cauth.txt"})
+                         ".fugue/rsc/names", ".fugue/rsc/0c", ".fugue/rsc/game.example_7777", ".fugue/cauth.txt"})
             QVERIFY2(!h.has(rel), rel);
         for (auto rel :
              {".fugue/pager.json", ".fugue/byond-sid", ".fugue/sid", ".fugue/client.log", ".fugue/qt/other-setting",

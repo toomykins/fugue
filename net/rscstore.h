@@ -1,11 +1,13 @@
-// RscStore: the on-disk, content-addressed resource cache, at ~/.fugue/rsc by default. The layout is a fixed format.
+// RscStore: the on-disk, content-addressed resource cache of one server, at ~/.fugue/rsc/<host>_<port> by default
+// (serverDir()). The layout is a fixed format.
 //
-// LAYOUT:
+// LAYOUT of one store:
 //   <dir>/<top byte of id, 2 lowercase hex>/<id, 8 lowercase hex>   the file holds the resource's raw bytes and nothing else
 //   <dir>/names                                                     append-only "<8 hex>\t<name>\n" sidecar, later line wins
 //   dirs mode 0700, files and names mode 0600. Writes go to ".tmp-<random>" in the same shard and are renamed into
 //   place, so an interrupted write leaves no entry. Names that are not 8 hex digits and shards that are not 2 hex
-//   digits are ignored, never deleted. Default cap 1 GiB; eviction is least-recently-used (mtime) down to 90% of it.
+//   digits are ignored, never deleted. Default cap 1 GiB for all servers together (shareCap()); eviction is
+//   least-recently-used (mtime) down to 90% of it.
 //
 // KEY = resID = CRC-32/XFER over the file bytes, so an entry is never stale within a store. put() refuses bytes that do
 // not hash to the id, and get() re-hashes every read and deletes a file that fails. A name is best-effort metadata: ""
@@ -67,9 +69,14 @@ public:
     bool put(uint32_t id, const std::string& name, ByteSpan data);
 
     RscStoreStats stats() const;
-    // Counts or removes the files above, plus the names log.
-    static void usage(const std::string& dir, uint64_t& files, uint64_t& bytes);
-    static void clear(const std::string& dir, uint64_t* files = nullptr, uint64_t* bytes = nullptr);
+    // Counts or removes the entries (and names logs) under a base: its own shards and every serverDir() store in it.
+    static void usage(const std::string& base, uint64_t& files, uint64_t& bytes);
+    static void clear(const std::string& base, uint64_t* files = nullptr, uint64_t* bytes = nullptr);
+    // Before opening the store `dir` = serverDir(base, ...): deletes the shared layout of earlier versions (shards and
+    // names directly under base), trims every server's store together to 90% of the cap by least recent use once they
+    // exceed it, and returns the cap left for `dir` (the cap minus what the other servers hold), so the whole cache
+    // stays within one cap.
+    static int64_t shareCap(const std::string& base, const std::string& dir, int64_t capBytes = 0);
 
 private:
     struct Entry {

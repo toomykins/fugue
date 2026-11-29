@@ -81,8 +81,9 @@ Fugue keeps what it receives in an on-disk cache (`net/rscstore`) so a second jo
   across servers: each server gets its own store (keyed by `host:port`), so one server cannot plant bytes under an id a
   second server would then serve from cache.
 * Layout: `<dir>/<host>_<port>/<2 hex>/<8 hex>` holds the raw bytes and a `names` sidecar maps ids to names. Directories
-  are mode 0700 and files 0600, writes go to a temporary file renamed into place, and each server's cache is trimmed to
-  1 GiB by least recent use. The base location is `--rsc-dir`, else `<--state-dir>/rsc`, else `$HOME/.fugue/rsc`.
+  are mode 0700 and files 0600, writes go to a temporary file renamed into place, and all servers' stores together are
+  trimmed to 1 GiB by least recent use. The shared layout of earlier versions (shards directly under the base) is
+  deleted on the first join after an upgrade. The base location is `--rsc-dir`, else `<--state-dir>/rsc`, else `$HOME/.fugue/rsc`.
 * A warm join declares only what the cache lacks. An entry with no recorded name is still declared, because the
   server's offer is the only source of the name a `browse_rsc` page refers to.
 

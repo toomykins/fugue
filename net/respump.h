@@ -52,7 +52,7 @@ class ResourcePump {
 public:
     using Send = std::function<bool(uint16_t type, ByteSpan plainBody)>;
     using Log = std::function<void(const std::string&)>;
-    ResourcePump(std::string storeDir, Send send, Log log);
+    ResourcePump(std::string storeDir, Send send, Log log, int64_t capBytes = 0);
 
     // ResourceList body: concatenated 5-byte [id u32 LE][kind u8]. Appends ordinals and queues declarations.
     void onResList(ByteSpan body);

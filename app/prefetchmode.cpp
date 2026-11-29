@@ -1,5 +1,5 @@
 // `fugue-qt client --connect host:port --prefetch [--state-dir d] [--rsc-dir d] [--account K [--identity-file P]]`
-// Warm-up pass: connect, log in, pull the world's whole resource list into the shared ~/.fugue/rsc cache, print one
+// Warm-up pass: connect, log in, pull the world's whole resource list into that server's ~/.fugue/rsc store, print one
 // summary line, and exit. No window and no QApplication. It runs as a separate process before a join (the pager's
 // -warm step), so the first real join declares nothing. Handled before QApplication is built, so it needs no display.
 #include <QByteArray>

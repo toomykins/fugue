@@ -51,8 +51,10 @@ void Session::resetResources() {
                                                : RscStore::defaultDir();
     if (base.empty()) base = cfg_.stateDir + "/rsc";
     std::string rsc = RscStore::serverDir(base, cfg_.host, cfg_.port);
+    const int64_t cap = RscStore::shareCap(base, rsc);
     res_ = std::make_unique<ResourcePump>(
-        rsc, [this](uint16_t t, ByteSpan b) { return sendFrame(t, b); }, [this](const std::string& s) { logf(s); });
+        rsc, [this](uint16_t t, ByteSpan b) { return sendFrame(t, b); }, [this](const std::string& s) { logf(s); },
+        cap);
     resReported_.clear();
     resSeen_ = 0;
 }

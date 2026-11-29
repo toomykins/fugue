@@ -40,9 +40,9 @@ std::string cstr(ByteSpan b, size_t& p) {
 }
 }  // namespace
 
-ResourcePump::ResourcePump(std::string storeDir, Send send, Log log)
+ResourcePump::ResourcePump(std::string storeDir, Send send, Log log, int64_t capBytes)
     : dir_(std::move(storeDir)), send_(std::move(send)), log_(std::move(log)) {
-    rs_ = std::make_unique<RscStore>(dir_);
+    rs_ = std::make_unique<RscStore>(dir_, capBytes);
     if (!rs_->ok()) log_("resource: cannot open the store at " + dir_ + " - running without a cache");
 }
 

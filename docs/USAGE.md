@@ -79,7 +79,7 @@ The table uses `~` for this home directory:
 
 | Path | Contents |
 |---|---|
-| `~/.fugue/` | `pager.json` (server list, settings), `identity-<key>` (cached sign-ins), `key.txt`, `byond-sid` and `sid` (machine ids; `sid` is the one servers see, and lives under `$XDG_STATE_HOME/fugue/` when that is set), `cauth.txt` (login-certificate cache), `macros.dmf` and `macros/<host>_<port>/macros.dmf` (global and per-server user macros), `qt/` (launcher flags such as the remembered guest choice), `screenshots/` (automatic map PNGs), `rsc/` (the shared resource cache), `audio.log`, `session.log` (why each game session ended), `client.log` |
+| `~/.fugue/` | `pager.json` (server list, settings), `identity-<key>` (cached sign-ins), `key.txt`, `byond-sid` and `sid` (machine ids; `sid` is the one servers see, and lives under `$XDG_STATE_HOME/fugue/` when that is set), `cauth.txt` (login-certificate cache), `macros.dmf` and `macros/<host>_<port>/macros.dmf` (global and per-server user macros), `qt/` (launcher flags such as the remembered guest choice), `screenshots/` (automatic map PNGs), `rsc/<host>_<port>/` (the resource cache, one store per server), `audio.log`, `session.log` (why each game session ended), `client.log` |
 | `~/.byond/cfg/key.txt` | an existing BYOND key, imported at sign-in. If that file exists, sign-in updates it in place. |
 
 ## Environment

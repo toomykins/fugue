@@ -11,6 +11,7 @@
 #include "net/resource.h"
 #include "net/respump.h"
 #include "net/rscstore.h"
+#include "net/session.h"
 #include "proto/msg.h"
 
 using namespace fugue;
@@ -169,6 +170,116 @@ private slots:
         // Slashes (the only way to escape the base dir) become "_"; dots are kept, so ".." cannot form a path segment.
         QCOMPARE(RscStore::serverDir("/x/rsc", "../../etc", 0), std::string("/x/rsc/.._.._etc_0"));
         QCOMPARE(RscStore::serverDir("", "h", 1), std::string());
+    }
+
+    void serverDir_lowercases_the_host() {
+        QCOMPARE(RscStore::serverDir("/x/rsc", "Game.Example.NET", 7777), std::string("/x/rsc/game.example.net_7777"));
+    }
+
+    void storesOfTwoServersShareNothing() {
+        QTemporaryDir td;
+        const std::string base = td.path().toStdString() + "/rsc";
+        Bytes f = bigFile(7);
+        uint32_t id = resId(f);
+        {
+            RscStore a(RscStore::serverDir(base, "a.example", 1));
+            QVERIFY(a.put(id, "page.html", f));
+        }
+        RscStore b(RscStore::serverDir(base, "b.example", 1));
+        QVERIFY(!b.has(id));  // b's warm join declares the id and fetches b's own bytes
+        uint64_t files = 0, bytes = 0;
+        RscStore::usage(base, files, bytes);
+        QCOMPARE(files, uint64_t(1));
+        QCOMPARE(bytes, uint64_t(f.size()));
+    }
+
+    void shareCapDeletesTheOldSharedLayout() {
+        QTemporaryDir td;
+        const std::string base = td.path().toStdString() + "/rsc";
+        Bytes f = bigFile(8);
+        uint32_t id = resId(f);
+        {
+            RscStore old(base);  // the layout of 0.5.8 and earlier: shards directly under the base
+            QVERIFY(old.put(id, "page.html", f));
+        }
+        const std::string stray = base + "/" + RscStore::pathFor("", id).substr(1, 2) + "/keep-me";
+        { std::ofstream(stray) << "x"; }
+        const std::string dir = RscStore::serverDir(base, "a.example", 1);
+        QCOMPARE(RscStore::shareCap(base, dir), RscStore::kDefaultCapBytes);
+        QVERIFY(!fs::exists(RscStore::pathFor(base, id)));
+        QVERIFY(!fs::exists(base + "/names"));
+        QVERIFY(fs::exists(stray));  // not a resource: never deleted
+        RscStore s(dir);
+        QVERIFY(!s.has(id));
+    }
+
+    void shareCapTrimsEveryServerTogether() {
+        QTemporaryDir td;
+        const std::string base = td.path().toStdString() + "/rsc";
+        const std::string da = RscStore::serverDir(base, "a.example", 1),
+                          db = RscStore::serverDir(base, "b.example", 1);
+        const int64_t cap = 10000;  // room for three 3000-byte files
+        std::vector<uint32_t> ids;
+        auto fill = [&](const std::string& d, int from, int n, int ageHours) {
+            RscStore s(d, 1 << 20);
+            for (int i = from; i < from + n; i++) {
+                Bytes f = bigFile(100 + i);
+                ids.push_back(resId(f));
+                QVERIFY(s.put(ids.back(), "", f));
+                fs::last_write_time(RscStore::pathFor(d, ids.back()),
+                                    fs::file_time_type::clock::now() - std::chrono::hours(ageHours - i));
+            }
+        };
+        fill(da, 0, 3, 100);  // a: the three oldest
+        fill(db, 3, 2, 50);
+        // 5 x 3000 > cap: the oldest go until 9000 (90%) is left, whichever server holds them.
+        const int64_t left = RscStore::shareCap(base, db, cap);
+        uint64_t files = 0, bytes = 0;
+        RscStore::usage(base, files, bytes);
+        QCOMPARE(files, uint64_t(3));
+        QVERIFY(!fs::exists(RscStore::pathFor(da, ids[0])));
+        QVERIFY(!fs::exists(RscStore::pathFor(da, ids[1])));
+        QVERIFY(fs::exists(RscStore::pathFor(da, ids[2])));
+        QVERIFY(fs::exists(RscStore::pathFor(db, ids[3])) && fs::exists(RscStore::pathFor(db, ids[4])));
+        QCOMPARE(left, cap - 3000);  // b may hold the cap less what a holds
+    }
+
+    void clearRemovesEveryServersStore() {
+        QTemporaryDir td;
+        const std::string base = td.path().toStdString() + "/rsc";
+        const std::string da = RscStore::serverDir(base, "a.example", 1);
+        {
+            RscStore a(da), b(RscStore::serverDir(base, "b.example", 2));
+            QVERIFY(a.put(resId(bigFile(1)), "x", bigFile(1)));
+            QVERIFY(b.put(resId(bigFile(2)), "y", bigFile(2)));
+        }
+        fs::create_directories(base + "/not-a-store/ab");
+        { std::ofstream(base + "/not-a-store/ab/abcdef01") << "x"; }
+        uint64_t files = 0, bytes = 0;
+        RscStore::clear(base, &files, &bytes);
+        QCOMPARE(files, uint64_t(2));
+        RscStore::usage(base, files, bytes);
+        QCOMPARE(files, uint64_t(0));
+        QVERIFY(!fs::exists(da));
+        QVERIFY(fs::exists(base + "/not-a-store/ab/abcdef01"));  // not a server's store: left alone
+    }
+
+    void sessionOpensItsServersOwnStore() {
+        QTemporaryDir td;
+        const std::string base = td.path().toStdString() + "/rsc";
+        Bytes f = bigFile(9);
+        {
+            RscStore old(base);
+            QVERIFY(old.put(resId(f), "page.html", f));
+        }
+        SessionConfig cfg;
+        cfg.host = "Game.Example";
+        cfg.port = 4242;
+        cfg.stateDir = td.path().toStdString() + "/state";
+        cfg.rscDir = base;
+        Session s(cfg, [](const std::string&) {});
+        QVERIFY(fs::is_directory(base + "/game.example_4242"));
+        QVERIFY(!fs::exists(RscStore::pathFor(base, resId(f))));  // the old shared entry was never served, and is gone
     }
 
     void put_refuses_bytes_that_do_not_hash() {
