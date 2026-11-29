@@ -5,7 +5,7 @@
 #include <QGuiApplication>
 #include <QOffscreenSurface>
 #include <QProcess>
-#if QT_CONFIG(vulkan)
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
 #include <QVulkanInstance>
 #endif
 #include <QApplication>
@@ -67,7 +67,7 @@ int gpuProbeChild(int& argc, char** argv) {
         delete params.fallbackSurface;
         return result;
     } else if (api == "vulkan") {
-#if QT_CONFIG(vulkan)
+#if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>)
         QVulkanInstance instance;
         if (!instance.create()) return 1;
         QRhiVulkanInitParams params;
