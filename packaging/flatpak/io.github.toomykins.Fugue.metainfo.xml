@@ -48,6 +48,14 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.5.8" date="2026-11-29">
+      <description>
+        <p>A new map renderer draws through the GPU (OpenGL, Vulkan, Metal or Direct3D) and matches what stock
+        DreamSeeker draws. On Linux without a working GPU it falls back to software rendering and says so in chat.
+        Camera consoles show the room they look at, the map no longer goes dark while lights change, and large scenes
+        are bounded instead of exhausting memory. Sustained sounds no longer break up on PipeWire.</p>
+      </description>
+    </release>
     <release version="0.5.7" date="2026-11-19">
       <description>
         <p>Signs in with any BYOND account: key.txt blocks of every layout now decode, where before only some accounts

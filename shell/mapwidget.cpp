@@ -5,7 +5,9 @@
 #include <QGuiApplication>
 #include <QOffscreenSurface>
 #include <QProcess>
+#if QT_CONFIG(vulkan)
 #include <QVulkanInstance>
+#endif
 #include <QApplication>
 #include <QMouseEvent>
 #include <QWheelEvent>
@@ -65,6 +67,7 @@ int gpuProbeChild(int& argc, char** argv) {
         delete params.fallbackSurface;
         return result;
     } else if (api == "vulkan") {
+#if QT_CONFIG(vulkan)
         QVulkanInstance instance;
         if (!instance.create()) return 1;
         QRhiVulkanInitParams params;
@@ -73,6 +76,9 @@ int gpuProbeChild(int& argc, char** argv) {
         const int result = rhi ? 0 : 1;
         rhi.reset();  // before the instance goes
         return result;
+#else
+        return 1;  // this Qt was built without Vulkan
+#endif
     } else {
         return 0;  // no probe for this API here
     }
