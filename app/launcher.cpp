@@ -40,6 +40,8 @@
 #include "pager/ui/instance.h"
 #include "pager/ui/pagerwindow.h"
 #include "shell/fugueicon.h"
+#include "shell/gpubackend.h"
+#include "shell/mapwidget.h"
 #include "shell/urlopener.h"
 
 int clientMain(int argc, char** argv);    // app/main.cpp
@@ -356,9 +358,6 @@ int pagerMain(int argc, char** argv, const std::vector<std::string>& args) {
     // After a remembered "Play as guest" the window opens on the server list rather than Sign in.
     if (cfg.account.empty() && pager::guestRemembered()) win.setGuestChosen(true);
     win.setAutoSignIn(pager::autoSignIn());
-#ifdef FUGUE_GPU
-    win.setRendererSettings(QString::fromStdString(pager::displaySettingsPath(pager::clientStateDir(o.pass))));
-#endif
     refresh();
     QProcess* child = nullptr;
     auto stopChild = [&] {
@@ -680,6 +679,14 @@ int pagerMain(int argc, char** argv, const std::vector<std::string>& args) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Before anything of Qt's reads the environment (shell/gpubackend.h).
+#ifdef Q_OS_LINUX
+    if (qgetenv("FUGUE_GPU_PROBE") == "1") return fugue::shell::gpuProbeChild(argc, argv);
+#elif defined(Q_OS_MACOS)
+    fugue::shell::settleGpuBackend(&fugue::shell::metalAvailable);
+#elif !defined(Q_OS_LINUX)
+    fugue::shell::settleGpuBackend();
+#endif
 #ifdef Q_OS_MACOS
     // BYOND's CTRL macros refer to the physical Control key, not Command.
     QCoreApplication::setAttribute(Qt::AA_MacDontSwapCtrlAndMeta);
@@ -691,6 +698,13 @@ int main(int argc, char** argv) {
     fugue::pager::Mode m = fugue::pager::chooseMode(argc > 0 ? argv[0] : "", args, kRelease);
     const std::string& mode = m.mode;
     std::vector<std::string>& rest = m.rest;
+#ifdef Q_OS_LINUX
+    // Only the client draws a map, so only it pays for probing which backend can (a child process per candidate).
+    if (mode == "client")
+        fugue::shell::settleGpuBackend(nullptr, &fugue::shell::gpuBackendWorks);
+    else
+        fugue::shell::settleGpuBackend();
+#endif
     if (mode == "version") {
         std::printf("%s\n", kRelease ? kVersionRelease : kVersionDev);
         return 0;

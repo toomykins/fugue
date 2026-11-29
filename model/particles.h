@@ -4,6 +4,7 @@
 // that clock and is still between two frames.
 #pragma once
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <random>
 #include <string>
@@ -88,7 +89,11 @@ void applyParticleBlock(ParticleSet& s, const proto::ParticleDef& d);
 
 // Steps the set to clockNs, quantised down to frameNs (the client frame). seed picks the set's random stream on its first
 // step. A clock earlier than the last step restarts the clock as stock does.
-void advanceParticles(ParticleSet& s, int64_t clockNs, int64_t frameNs, uint32_t seed);
+// Caps on simulated particles (the wire's count is a u16 per set, and a scene may place any number of sets).
+constexpr size_t kMaxSetParticles = 32768, kMaxLiveParticles = 262144;
+// maxLive: the most this set may hold after the step (the caller's share of the global cap).
+void advanceParticles(ParticleSet& s, int64_t clockNs, int64_t frameNs, uint32_t seed,
+                      size_t maxLive = kMaxSetParticles);
 // True while the set would change on its next frame: it still spawns, or something is alive.
 inline bool particlesActive(const ParticleSet& s) { return s.spawning > 0 || !s.live.empty(); }
 

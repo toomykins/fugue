@@ -525,7 +525,8 @@ bool step(ParticleSet& s, Particle& p, double now) {
 // One step of a set. The spawn count of a step is the fractional carry plus spawning x elapsed ticks; the step's spawns are
 // spread evenly back over its span (the first one oldest), each aged from its own birth to now. Spawns stop at `count`
 // live particles; what could not spawn then is dropped, keeping only the fraction.
-void advanceParticles(ParticleSet& s, int64_t clockNs, int64_t frameNs, uint32_t seed) {
+void advanceParticles(ParticleSet& s, int64_t clockNs, int64_t frameNs, uint32_t seed, size_t maxLive) {
+    maxLive = std::min(maxLive, kMaxSetParticles);
     if (frameNs <= 0) frameNs = 100'000'000;
     int64_t q = clockNs - ((clockNs % frameNs) + frameNs) % frameNs;
     const double frameTicks = double(frameNs) / 1e8;
@@ -550,9 +551,9 @@ void advanceParticles(ParticleSet& s, int64_t clockNs, int64_t frameNs, uint32_t
         if (keep != i) s.live[keep] = std::move(s.live[i]);
         keep++;
     }
-    s.live.resize(keep);
+    s.live.resize(std::min(keep, maxLive));
     // Bounded: a set whose spawns all die at once would otherwise loop acc times.
-    for (int guard = 0; s.acc >= 1 && s.live.size() < s.count && guard < 100000; guard++) {
+    for (int guard = 0; s.acc >= 1 && s.live.size() < std::min<size_t>(s.count, maxLive) && guard < 100000; guard++) {
         s.acc -= 1;
         Particle p;
         spawn(s, p, now, per * s.acc);

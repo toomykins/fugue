@@ -7,7 +7,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 namespace fugue::render {
@@ -19,33 +21,34 @@ using std::string_view;
 struct GdiStrike {
     int pt, h, ascent, il, first, defaultChar;
     uint8_t adv[224];  // firstChar (32) .. 255, cp1252
+    int dpi = 96;      // the resolution its file was digitised for
 };
 #include "render/gdifont_tables.inc"
-
-// The Windows profile's Small Fonts 5pt and 6pt strikes (the Wine profile has only 7pt). Their advance widths are
-// estimated from the 7pt widths scaled by the ascent ratio.
-GdiStrike scaledSmallFonts(int pt, int h, int ascent) {
-    GdiStrike s = kFaceSmallFonts_7;
-    s.pt = pt;
-    s.h = h;
-    s.ascent = ascent;
-    s.il = h - ascent;
-    for (int i = 0; i < 224; i++)
-        s.adv[i] = uint8_t(std::max(1, int(std::floor(kFaceSmallFonts_7.adv[i] * ascent / 9.0 + 0.5))));
-    return s;
-}
-const GdiStrike kWinSmallFonts5 = scaledSmallFonts(5, 8, 7);
-const GdiStrike kWinSmallFonts6 = scaledSmallFonts(6, 10, 8);
+#include "render/gdifont_windows.inc"
 
 enum class Bitmap { None, SmallFonts, MsSansSerif, Courier };
 
 std::vector<const GdiStrike*> strikesOf(Bitmap b, GdiProfile p) {
     switch (b) {
         case Bitmap::SmallFonts:
-            if (p == GdiProfile::Windows) return {&kWinSmallFonts5, &kWinSmallFonts6, &kFaceSmallFonts_7};
+            // Windows' files have more strikes than Wine's (stock 516.1689 on Windows 11 draws 18pt from the 18pt strike),
+            // and it registers a second set of files, made for 120 dpi, whose strikes stock draws too (16pt from that
+            // set's 12pt strike). The largest comes last. The strikes both have differ in
+            // bytes 0x7f to 0x9f, where Windows' mostly have no glyph.
+            if (p == GdiProfile::Windows)
+                return {&kWinSmallFonts_2, &kWinSmallFonts_3, &kWinSmallFonts_4,    &kWinSmallFonts_5,
+                        &kWinSmallFonts_6, &kWinSmallFonts_7, &kWin120SmallFonts_6, &kWin120SmallFonts_7};
             return {&kFaceSmallFonts_7};
-        case Bitmap::MsSansSerif: return {&kFaceMsSansSerif_8, &kFaceMsSansSerif_10, &kFaceMsSansSerif_12};
-        case Bitmap::Courier: return {&kFaceCourier_10};
+        case Bitmap::MsSansSerif:
+            if (p == GdiProfile::Windows)
+                return {&kWinMsSansSerif_8,     &kWinMsSansSerif_10,    &kWinMsSansSerif_12, &kWinMsSansSerif_14,
+                        &kWin120MsSansSerif_12, &kWin120MsSansSerif_14, &kWinMsSansSerif_18, &kWin120MsSansSerif_18,
+                        &kWinMsSansSerif_24,    &kWin120MsSansSerif_24};
+            return {&kFaceMsSansSerif_8, &kFaceMsSansSerif_10, &kFaceMsSansSerif_12};
+        case Bitmap::Courier:
+            if (p == GdiProfile::Windows)
+                return {&kFaceCourier_10, &kWinCourier_12, &kWinCourier_15, &kWin120Courier_15};
+            return {&kFaceCourier_10};
         default: return {};
     }
 }
@@ -65,7 +68,28 @@ string_view trim(string_view s) {
     while (b > a && isWs(s[b - 1])) b--;
     return s.substr(a, b - a);
 }
-int roundHalfUp(double x) { return int(std::floor(x + 0.5)); }
+// Largest font size (pt) any markup can ask for; every computed size is clamped to it.
+constexpr int kMaxPt = 4750;
+// Rounds half up, saturating so a hostile magnitude (or NaN) never reaches an out-of-range double->int cast.
+int roundHalfUp(double x) {
+    if (!(x == x)) return 0;
+    return int(std::clamp(std::floor(x + 0.5), -2147483647.0, 2147483647.0));
+}
+// Truncating scale by a factor (<big>, <small>, larger, smaller), clamped to the ceiling.
+int scalePt(int pt, double k) { return std::clamp(int(std::min(pt * k, double(kMaxPt))), -kMaxPt, kMaxPt); }
+int clampPt(double x) { return std::clamp(roundHalfUp(x), -kMaxPt, kMaxPt); }
+// A stylesheet or style attribute beyond these budgets stops parsing; no legitimate sheet comes near them.
+constexpr size_t kMaxSheetRules = 2048;
+constexpr size_t kMaxSheetDecls = 16384;
+constexpr size_t kMaxDeclsPerList = 512;
+// Open tags nest to this depth; deeper ones are parsed but do not change the style stack.
+constexpr size_t kMaxTagDepth = 1024;
+// Markup past this many bytes is cut (the MeasureText request is at most 131072); a layout holds this many faces.
+constexpr size_t kMaxMarkupBytes = 262144;
+constexpr size_t kMaxFaces = 512;
+// Line-height multipliers and the stacked height of a block stay inside int.
+constexpr double kMaxLineHeight = 100;
+int satAdd(int a, int b) { return int(std::min<int64_t>(int64_t(a) + b, 1 << 30)); }
 
 // UTF-8 (BYOND 516 strings) -> code points; an invalid byte is U+FFFD.
 std::u32string decodeUtf8(string_view s) {
@@ -222,7 +246,17 @@ struct Style {
     int valign = 2;                // valign / vertical-align: 0 top, 1 middle, 2 bottom
     bool outline = false;
     uint32_t outlineColor = 0x000000ffu;
+    int outlineWidth = 1;
+    int outlineFlags = 0;
+    bool underline = false;
+    bool shadow = false;
+    int shadowX = 0, shadowY = 0, shadowBlur = 0;
+    uint32_t shadowColor = 0x000000ffu;
+    // The element that set text-align: its text stands on lines of its own, also beside one with the same alignment
+    // (stock 516.1689).
+    int block = 0;
 };
+int g_blockSeq = 0;  // under the layout lock
 using Decls = std::vector<std::pair<string, string>>;
 struct Rule {
     string sel;
@@ -237,8 +271,8 @@ std::optional<int> parseSize(string_view v0, int cur) {
     static const std::map<string, int> kw = {{"xx-small", 8}, {"x-small", 10}, {"small", 12},   {"medium", 18},
                                              {"large", 24},   {"x-large", 36}, {"xx-large", 48}};
     if (auto it = kw.find(v); it != kw.end()) return it->second;
-    if (v == "smaller") return int(cur * 0.8);  // 0.8 of the current size
-    if (v == "larger") return int(cur * 1.25);  // 1.25 of the current size
+    if (v == "smaller") return scalePt(cur, 0.8);  // 0.8 of the current size
+    if (v == "larger") return scalePt(cur, 1.25);  // 1.25 of the current size
     size_t i = 0;
     while (i < v.size() && ((v[i] >= '0' && v[i] <= '9') || v[i] == '.' || v[i] == '+' || v[i] == '-')) i++;
     if (i == 0) return std::nullopt;
@@ -247,16 +281,19 @@ std::optional<int> parseSize(string_view v0, int cur) {
         f = std::stod(v.substr(0, i));
     } catch (...) { return std::nullopt; }
     string unit(trim(string_view(v).substr(i)));
-    if (unit == "px" || unit == "pt") return roundHalfUp(f);  // px and pt are the same, rounded half up (8.5 -> 9)
+    // A size stock cannot make a font of is ignored: 5000px draws at the size in effect, 4500px draws nothing because
+    // its line does not fit (stock 516.1689; where between them was not probed).
+    if ((unit == "px" || unit == "pt") && f > 4750) return std::nullopt;
+    if (unit == "px" || unit == "pt") return clampPt(f);  // px and pt are the same, rounded half up (8.5 -> 9)
     // em and %: 0.9 * cur * f.
-    if (unit == "em") return roundHalfUp(cur * f * 0.9);
-    if (unit == "%") return roundHalfUp(cur * f / 100 * 0.9);
-    if (unit == "ex") return roundHalfUp(cur * f * 0.45);  // ex is half an em
+    if (unit == "em") return clampPt(cur * f * 0.9);
+    if (unit == "%") return clampPt(cur * f / 100 * 0.9);
+    if (unit == "ex") return clampPt(cur * f * 0.45);  // ex is half an em
     // Absolute units convert to pt exactly.
-    if (unit == "pc") return roundHalfUp(f * 12);
-    if (unit == "in") return roundHalfUp(f * 72);
-    if (unit == "cm") return roundHalfUp(f * 72 / 2.54);
-    if (unit == "mm") return roundHalfUp(f * 72 / 25.4);
+    if (unit == "pc") return clampPt(f * 12);
+    if (unit == "in") return clampPt(f * 72);
+    if (unit == "cm") return clampPt(f * 72 / 2.54);
+    if (unit == "mm") return clampPt(f * 72 / 25.4);
     return std::nullopt;  // unitless: unmodelled
 }
 
@@ -272,7 +309,7 @@ double parseLineHeight(string_view v0) {
     try {
         f = std::stod(v);
     } catch (...) { return 0; }
-    return pct ? f / 100 : f;
+    return std::clamp(pct ? f / 100 : f, 0.0, kMaxLineHeight);
 }
 
 // A named colour, #rgb / #rgba / #rrggbb / #rrggbbaa, rgb() / rgba(). -> 0xRRGGBBAA.
@@ -367,11 +404,20 @@ int parseValign(string_view v, int cur) {
 // One declaration list (a style attribute or one rule). The first declaration of a property wins; the `font` shorthand
 // sets family, size, weight and style at once, defaulting what it leaves out.
 void applyProps(Style& st, const Decls& props) {
-    std::vector<string> seen;
-    auto first = [&](const string& k) {
-        if (std::find(seen.begin(), seen.end(), k) != seen.end()) return false;
-        seen.push_back(k);
-        return true;
+    // Properties already set: a few in a fixed array (the usual case allocates nothing), the rest in a set.
+    string_view few[8];
+    size_t nFew = 0;
+    std::set<string> many;
+    auto first = [&](string_view k) {
+        for (size_t i = 0; i < nFew; i++)
+            if (few[i] == k) return false;
+        if (nFew < 8 && many.empty()) {
+            few[nFew++] = k;
+            return true;
+        }
+        for (size_t i = 0; i < nFew; i++) many.emplace(few[i]);
+        nFew = 0;
+        return many.emplace(k).second;
     };
     for (const auto& [k, v] : props) {
         if (k == "font") {
@@ -415,17 +461,58 @@ void applyProps(Style& st, const Decls& props) {
                 st.align = 2;
             else if (t == "left")
                 st.align = 0;
-        } else if (k == "vertical-align") {
-            st.valign = parseValign(v, st.valign);
-        } else if (k == "-dm-text-outline" || k == "-dm-text-outline-color") {
-            // "<width> <color> [style]" (or a bare colour): a 1 px halo, black unless a colour is named.
-            st.outline = true;
-            st.outlineColor = 0x000000ffu;
+            if (t == "center" || t == "right" || t == "left") st.block = ++g_blockSeq;
+        } else if (k == "text-decoration") {
+            string t = lower(trim(v));
+            if (t.find("underline") != string::npos)
+                st.underline = true;
+            else if (t == "none")
+                st.underline = false;
+        } else if (k == "text-shadow") {
+            // "<x> <y> [blur] <colour>".
+            st.shadow = false;
+            int lengths[3] = {0, 0, 0}, n = 0;
+            st.shadowColor = 0x000000ffu;
             string_view rest = v;
             while (!rest.empty()) {
                 size_t sp = rest.find_first_of(" \t");
                 string_view f = rest.substr(0, sp);
-                if (auto c = parseCssColor(f)) st.outlineColor = *c;
+                if (!f.empty() && (f[0] == '-' || f[0] == '+' || f[0] == '.' || (f[0] >= '0' && f[0] <= '9'))) {
+                    if (n < 3) lengths[n++] = std::atoi(string(f).c_str());
+                } else if (n < 2) {  // a colour before the offsets is not a shadow (stock 516.1689)
+                    n = 0;
+                    break;
+                } else if (auto col = parseCssColor(f))
+                    st.shadowColor = *col;
+                if (sp == string_view::npos) break;
+                rest = rest.substr(sp + 1);
+            }
+            if (n >= 2) {
+                st.shadow = true;
+                st.shadowX = std::clamp(lengths[0], -64, 64);
+                st.shadowY = std::clamp(lengths[1], -64, 64);
+                st.shadowBlur = std::clamp(lengths[2], 0, 64);  // stock blurs by 20px too
+            }
+        } else if (k == "vertical-align") {
+            st.valign = parseValign(v, st.valign);
+        } else if (k == "-dm-text-outline" || k == "-dm-text-outline-color") {
+            // "<width> <color> [sharp] [square]" (or a bare colour): stock's outline filter on the text, 1 px and black
+            // unless a width or a colour is named (stock 516.1689); 0px is no outline.
+            st.outline = true;
+            st.outlineColor = 0x000000ffu;
+            if (k == "-dm-text-outline") st.outlineWidth = 1, st.outlineFlags = 0;
+            string_view rest = v;
+            bool widthSet = k != "-dm-text-outline";
+            while (!rest.empty()) {
+                size_t sp = rest.find_first_of(" \t");
+                string_view f = rest.substr(0, sp);
+                if (!widthSet && !f.empty() && f[0] >= '0' && f[0] <= '9') {
+                    st.outlineWidth = std::clamp(std::atoi(string(f).c_str()), 0, 64);  // 12px is 12px (stock 516.1689)
+                    widthSet = true;
+                } else if (k == "-dm-text-outline" && (lower(f) == "sharp" || lower(f) == "square"))
+                    st.outlineFlags |= lower(f) == "sharp" ? 1 : 2;  // the outline filter's flags
+                else if (auto c = parseCssColor(f))
+                    st.outlineColor = *c;
                 if (sp == string_view::npos) break;
                 rest = rest.substr(sp + 1);
             }
@@ -458,13 +545,15 @@ Decls parseDecls(string_view body) {
         string lv = lower(v);
         if (lv.size() >= 10 && lv.compare(lv.size() - 10, 10, "!important") == 0)
             v = string(trim(string_view(v).substr(0, v.size() - 10)));
-        if (!k.empty() && !v.empty()) out.emplace_back(k, v);
+        if (!k.empty() && !v.empty() && out.size() < kMaxDeclsPerList) out.emplace_back(k, v);
     }
     return out;
 }
 
 void parseSheet(string_view css, std::vector<Rule>& out) {
-    while (!css.empty()) {
+    size_t declTotal = 0;
+    for (const Rule& r : out) declTotal += r.decls.size() + 1;
+    while (!css.empty() && out.size() < kMaxSheetRules && declTotal < kMaxSheetDecls) {
         size_t open = css.find('{');
         if (open == string_view::npos) break;
         size_t close = css.find('}', open);
@@ -477,7 +566,10 @@ void parseSheet(string_view css, std::vector<Rule>& out) {
             size_t e = sels.find(',', q);
             string_view sel = trim(sels.substr(q, (e == string_view::npos ? sels.size() : e) - q));
             q = e == string_view::npos ? sels.size() + 1 : e + 1;
-            if (!sel.empty()) out.push_back(Rule{lower(sel), d});
+            if (sel.empty()) continue;
+            if (out.size() >= kMaxSheetRules || declTotal + d.size() + 1 > kMaxSheetDecls) break;
+            declTotal += d.size() + 1;
+            out.push_back(Rule{lower(sel), d});
         }
     }
 }
@@ -528,11 +620,18 @@ std::map<string, string> parseAttrs(string_view rest) {
 
 bool isAlpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
 
-std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) {
+std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& sheet) {
+    if (markup.size() > kMaxMarkupBytes) markup = markup.substr(0, kMaxMarkupBytes);
+    // Stock 516.1689: a <style> element adds its rules and shows nothing, a rule may
+    // select a tag or tag.class as well as .class, a closing tag that matches no open one is ignored, <a> is blue
+    // and <center> centres.
+    std::vector<Rule> rules = sheet;
     Style base;
     for (const Rule& r : rules)
         if (r.sel == "body") applyProps(base, r.decls);
     std::vector<Style> stack{base};
+    std::vector<string> open;                      // the tag of each style above the base
+    std::unordered_map<string, size_t> openCount;  // how many of each are open, so a closer with no match costs nothing
     std::vector<Token> toks;
     auto text = [&](string_view s) { toks.push_back({TokKind::Text, decodeEntities(s), stack.back()}); };
     size_t i = 0;
@@ -569,12 +668,37 @@ std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) 
         if (name == "p") toks.push_back({TokKind::Para, {}, stack.back()});  // <p> breaks the line; <div> does not
         if (name == "img" || name == "beep") continue;                       // <IMG> measures 0
         if (closing) {
-            if (stack.size() > 1) stack.pop_back();
+            if (auto c = openCount.find(name); c != openCount.end() && c->second > 0) {
+                while (open.back() != name) {
+                    openCount[open.back()]--;
+                    open.pop_back();
+                }
+                openCount[name]--;
+                open.pop_back();
+                stack.resize(open.size() + 1);
+            }
+            continue;
+        }
+        if (name == "style") {
+            size_t end = i;
+            for (;; end++) {
+                end = markup.find('<', end);
+                if (end == string_view::npos || lower(markup.substr(end, 8)) == "</style>") break;
+            }
+            parseSheet(markup.substr(i, end == string_view::npos ? string_view::npos : end - i), rules);
+            i = end == string_view::npos ? markup.size() : end + 8;
             continue;
         }
         auto attrs = parseAttrs(tag.substr(n));
         Style st = stack.back();
         if (auto a = attrs.find("valign"); a != attrs.end()) st.valign = parseValign(a->second, st.valign);
+        for (const Rule& r : rules)
+            if (r.sel == name) applyProps(st, r.decls);
+        if (name == "a")
+            st.color = 0x0000ffffu;
+        else if (name == "center")
+            st.align = 1;
+        if (name == "u") st.underline = true;
         if (name == "b" || name == "strong")
             st.bold = true;
         else if (name == "i" || name == "em")
@@ -582,9 +706,9 @@ std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) 
         else if (name == "tt" || name == "code" || name == "pre" || name == "kbd" || name == "samp")
             st.family = "monospace";
         else if (name == "big")
-            st.pt = int(st.pt * 1.25);
+            st.pt = scalePt(st.pt, 1.25);
         else if (name == "small")
-            st.pt = int(st.pt * 0.8);
+            st.pt = scalePt(st.pt, 0.8);
         else if (name == "font") {
             if (auto f = attrs.find("face"); f != attrs.end()) applyProps(st, {{"font-family", f->second}});
             if (auto f = attrs.find("color"); f != attrs.end()) applyProps(st, {{"color", f->second}});
@@ -613,7 +737,10 @@ std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) 
                 while (p < cs.size() && isWs(cs[p])) p++;
                 size_t e = p;
                 while (e < cs.size() && !isWs(cs[e])) e++;
-                if (e > p) cls.push_back("." + lower(cs.substr(p, e - p)));
+                if (e > p) {
+                    cls.push_back("." + lower(cs.substr(p, e - p)));
+                    cls.push_back(name + cls.back());
+                }
                 p = e;
             }
             // CSS cascade: stylesheet order decides, not the order of the class attribute.
@@ -621,7 +748,10 @@ std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) 
                 if (std::find(cls.begin(), cls.end(), r.sel) != cls.end()) applyProps(st, r.decls);
         }
         if (auto s = attrs.find("style"); s != attrs.end()) applyProps(st, parseDecls(s->second));
+        if (stack.size() > kMaxTagDepth) continue;
         stack.push_back(st);
+        open.push_back(name);
+        openCount[name]++;
     }
     return toks;
 }
@@ -631,11 +761,12 @@ std::vector<Token> tokenize(string_view markup, const std::vector<Rule>& rules) 
 std::mutex g_mu;
 TrueTypeResolver g_resolver;
 std::map<std::tuple<string, int, bool, bool>, std::shared_ptr<TrueTypeFace>> g_ttCache;
+constexpr size_t kMaxTtFaces = 256;  // a full cache is dropped whole; faces in use stay alive through their shared_ptr
 
 // Stock DreamSeeker: em = round(pt * 4/3), except that MeasureText answers pt 9 like pt 10 (drawing uses em 12).
 int emOfPt(int pt, bool draw) {
     if (pt == 9 && !draw) return 13;
-    return std::max(1, roundHalfUp(pt * 4.0 / 3.0));
+    return std::max(1, roundHalfUp(std::clamp(pt, 0, kMaxPt) * 4.0 / 3.0));
 }
 
 struct Face {
@@ -660,10 +791,26 @@ struct Face {
     }
 };
 
-// GDI font mapping: the largest strike whose character height fits the request, else the smallest; then integer scaling.
+// GDI font mapping. Windows: stock asks for its faces with raster scaling off (what PROOF_QUALITY does), so a size
+// is drawn from one strike as it is, the one GDI's mapper charges least: 150 for each pixel its character height is
+// short of the request, 600 and 150 a pixel when it is taller, 30 for a strike of the 120-dpi files. Past 10000, that
+// is 67 px short of the largest strike, GDI hands out Arial: nullptr. (The same choice as GDI's for every size up to
+// 400 px in all three families on Windows 11; stock 516.1689: 16pt is the 25 px strike,
+// 22pt the 29 px one and not the 36 px one a pixel taller, 29pt the 46 px one a pixel taller, 60px still that.)
+// Wine: the largest strike whose character height fits the request, else the smallest; then integer scaling.
 const GdiStrike* mapStrike(Bitmap b, int em, GdiProfile prof) {
     auto ss = strikesOf(b, prof);
     const GdiStrike* best = ss.front();
+    if (prof == GdiProfile::Windows) {
+        int least = -1;
+        for (const GdiStrike* s : ss) {
+            const int height = s->h - s->il;
+            const int penalty =
+                (height > em ? 600 + 150 * (height - em) : 150 * (em - height)) + (s->dpi == 96 ? 0 : 30);
+            if (least < 0 || penalty < least) least = penalty, best = s;
+        }
+        return least > 10000 ? nullptr : best;
+    }
     for (const GdiStrike* s : ss)
         if (s->h - s->il <= em) best = s;
     return best;
@@ -671,9 +818,10 @@ const GdiStrike* mapStrike(Bitmap b, int em, GdiProfile prof) {
 
 Face bitmapFace(Bitmap b, int em, bool bold, GdiProfile prof) {
     const GdiStrike* best = mapStrike(b, em, prof);
+    if (!best) best = strikesOf(b, prof).back();  // only without a TrueType stack to draw Arial with
     Face f;
     f.bm = best;
-    f.k = std::max(1, (em + 2 * best->il) / best->h);
+    f.k = prof == GdiProfile::Windows ? 1 : std::max(1, (em + 2 * best->il) / best->h);
     f.bold = bold;
     f.ascent = best->ascent * f.k;
     f.height = best->h * f.k;
@@ -688,15 +836,20 @@ Face bitmapFace(Bitmap b, int em, bool bold, GdiProfile prof) {
 
 Face resolveFace(const Style& st, GdiProfile prof, bool draw) {
     int em = emOfPt(st.pt, draw);
-    const string& fam = st.family;
+    string fam = st.family;
     auto bitmap = [&](Bitmap b) {
         Face f = bitmapFace(b, em, st.bold, prof);
         f.desc.italic = st.italic;
         return f;
     };
-    if (fam.empty() || fam == "ms sans serif" || fam == "sans-serif") return bitmap(Bitmap::MsSansSerif);
-    if (fam == "small fonts") return bitmap(Bitmap::SmallFonts);
-    if (fam == "monospace" || fam == "courier") return bitmap(Bitmap::Courier);
+    const Bitmap named = fam.empty() || fam == "ms sans serif" || fam == "sans-serif" ? Bitmap::MsSansSerif
+                         : fam == "small fonts"                                       ? Bitmap::SmallFonts
+                         : fam == "monospace" || fam == "courier"                     ? Bitmap::Courier
+                                                                                      : Bitmap::None;
+    if (named != Bitmap::None) {
+        if (mapStrike(named, em, prof)) return bitmap(named);
+        fam = "arial";  // a size no strike is near
+    }
     // A TrueType face. An unknown family (and `serif`) measures as Arial.
     if (g_resolver) {
         for (const string& want : {fam == "serif" ? string("arial") : fam, string("arial")}) {
@@ -705,6 +858,7 @@ Face resolveFace(const Style& st, GdiProfile prof, bool draw) {
             if (it == g_ttCache.end()) {
                 auto tf = std::make_shared<TrueTypeFace>();
                 if (!g_resolver(want, em, st.bold, st.italic, *tf)) tf.reset();
+                if (g_ttCache.size() >= kMaxTtFaces) g_ttCache.clear();
                 it = g_ttCache.emplace(key, tf).first;
             }
             if (it->second) {
@@ -727,6 +881,8 @@ constexpr char32_t kTabAtStart = 0x110000;  // a tab opening a line advances by 
 struct Cell {
     char32_t cp = 0;
     int face = 0;
+    int linked =
+        -1;  // the face this character is drawn and advanced in when its own, a bitmap one, has no glyph for it
     double lh = 1.2;
     bool marker = false;  // carries the style in effect where a line starts (an empty line still has a height)
     int paint = 0;        // index into Built::paints (colour, outline, align): paint only, never a measurement
@@ -737,7 +893,7 @@ bool isBreakSpace(char32_t c) { return c == ' ' || c == '\t' || c == 0xa0 || c =
 
 int advOf(const Cell& c, const std::vector<Face>& faces) {
     if (c.marker) return 0;
-    const Face& f = faces[size_t(c.face)];
+    const Face& f = faces[size_t(c.linked >= 0 ? c.linked : c.face)];
     if (c.cp == kTabAtStart) return f.defaultAdv();
     if (c.cp == '\t') return f.adv(' ') + f.defaultAdv();  // a tab is a space plus the default char
     return f.adv(c.cp);
@@ -878,15 +1034,24 @@ Built buildLocked(string_view text, string_view mapStyle, string_view style, int
         auto key = std::make_tuple(st.family, st.pt, st.bold, st.italic);
         auto it = faceIdx.find(key);
         if (it != faceIdx.end()) return it->second;
+        if (faces.size() >= kMaxFaces) return 0;  // beyond the bound, the first face stands in
         faces.push_back(resolveFace(st, prof, draw));
         return faceIdx[key] = int(faces.size()) - 1;
     };
-    std::map<std::tuple<uint32_t, bool, uint32_t, int, int>, int> paintIdx;
+    using PaintKey =
+        std::tuple<uint32_t, bool, uint32_t, int, int, int, bool, std::tuple<bool, int, int, int, uint32_t>, int>;
+    std::map<PaintKey, int> paintIdx;
     auto paintOf = [&](const Style& st) {
-        auto key = std::make_tuple(st.color, st.outline, st.outlineColor, st.align, st.valign);
+        const bool outline = st.outline && st.outlineWidth > 0;
+        PaintKey key{st.color,        outline,
+                     st.outlineColor, st.align,
+                     st.valign,       st.outlineWidth,
+                     st.underline,    {st.shadow, st.shadowX, st.shadowY, st.shadowBlur, st.shadowColor},
+                     st.outlineFlags};
         auto it = paintIdx.find(key);
         if (it != paintIdx.end()) return it->second;
-        b.paints.push_back(DsPaint{st.color, st.outline, st.outlineColor});
+        b.paints.push_back(DsPaint{st.color, outline, st.outlineColor, st.outlineWidth, st.underline, st.shadow,
+                                   st.shadowX, st.shadowY, st.shadowBlur, st.shadowColor, st.outlineFlags});
         b.paintAlign.push_back(st.align);
         b.paintValign.push_back(st.valign);
         return paintIdx[key] = int(b.paints.size()) - 1;
@@ -908,7 +1073,16 @@ Built buildLocked(string_view text, string_view mapStyle, string_view style, int
             if (!c.marker) return false;
         return true;
     };
+    int block = toks.empty() ? 0 : toks.front().style.block;
     for (const Token& t : toks) {
+        if (t.kind == TokKind::Text && t.style.block != block) {  // into or out of an element that set text-align
+            block = t.style.block;
+            if (!emptyLine(lines.back())) {
+                lines.push_back(Line{marker(t.style)});
+                ends.push_back(1);
+            } else
+                lines.back() = Line{marker(t.style)};
+        }
         if (t.kind != TokKind::Text) {
             if (t.kind == TokKind::Para && emptyLine(lines.back())) continue;  // <p></p><p>: one break, not two
             lines.push_back(Line{marker(t.style)});
@@ -930,6 +1104,16 @@ Built buildLocked(string_view text, string_view mapStyle, string_view style, int
             Cell cell;
             cell.cp = c;
             cell.face = faceOf(t.style);
+            // A character outside a bitmap face's code page is not that face's default box in stock: GDI links it from
+            // Microsoft Sans Serif at the size asked, on the bitmap face's line (stock 516.1689:
+            // 8pt, 16pt and a TrueType face give the same pixels). At some sizes stock's linked glyphs are smaller than
+            // asked, and a few symbols come from yet another face; for those this is an approximation.
+            if (faces[size_t(cell.face)].bm && c > 0xff && c <= 0xffff && cp1252(c) < 0) {
+                Style link = t.style;
+                link.family = "microsoft sans serif";
+                const int linked = faceOf(link);
+                if (faces[size_t(linked)].tt) cell.linked = linked;
+            }
             cell.lh = t.style.lh;
             cell.paint = paintOf(t.style);
             lines.back().push_back(cell);
@@ -993,9 +1177,10 @@ DsMeasure measureLocked(string_view text, string_view mapStyle, string_view styl
         int asc, desc, pitch;
         if (!lineMetrics(o, b.faces, asc, desc, pitch)) continue;
         if (i + 1 == b.out.size())
-            h += (width > 0 && o.w > width) ? 0 : asc + desc;  // a last line wider than the width adds no height
+            h = satAdd(h,
+                       (width > 0 && o.w > width) ? 0 : asc + desc);  // a last line wider than the width adds no height
         else
-            h += pitch;
+            h = satAdd(h, pitch);
     }
     r.width = width > 0 ? width : w;  // with a width, the reply's width is that width
     r.height = h;
@@ -1023,7 +1208,9 @@ DsLayout layoutLocked(string_view text, string_view mapStyle, int width, GdiProf
         ln.width = o.w;
         bool alignSet = false;
         int x = 0;
+        bool run = false;  // the cell before was a linked glyph too
         for (const Cell& c : o.cells) {
+            const int advance = advOf(c, b.faces);
             if (c.marker) continue;
             // The line takes the alignment of its first run, and the block the vertical alignment of its first glyph.
             if (!alignSet) {
@@ -1034,8 +1221,11 @@ DsLayout layoutLocked(string_view text, string_view mapStyle, int width, GdiProf
                 L.valign = b.paintValign[size_t(c.paint)];
                 valignSet = true;
             }
-            if (!isBreakSpace(c.cp) && c.cp != '\t') ln.glyphs.push_back(DsGlyph{c.cp, x, c.face, c.paint});
-            x += advOf(c, b.faces);
+            if (!isBreakSpace(c.cp) && c.cp != '\t')
+                ln.glyphs.push_back(DsGlyph{c.cp, x, c.linked >= 0 ? c.linked : c.face, c.paint, run && c.linked >= 0});
+            run = c.linked >= 0;
+            if (b.paints[size_t(c.paint)].underline) ln.underlines.push_back(DsUnderline{x, advance, c.face, c.paint});
+            x += advance;
         }
         if (!alignSet && !o.cells.empty()) ln.align = b.paintAlign[size_t(o.cells.front().paint)];
         for (auto it = o.cells.rbegin(); it != o.cells.rend(); ++it) {
@@ -1045,9 +1235,11 @@ DsLayout layoutLocked(string_view text, string_view mapStyle, int width, GdiProf
         }
         L.lines.push_back(std::move(ln));
         if (i + 1 == b.out.size())
-            top += (width > 0 && o.w > width) ? 0 : asc + desc;
+            // Drawn, the last line is as tall as its pitch when that is more: with line-height 2 the block ends
+            // floor(2 * ascent) below the last line's top (stock 516.1689).
+            top = satAdd(top, (width > 0 && o.w > width) ? 0 : std::max(asc + desc, pitch));
         else
-            top += pitch;
+            top = satAdd(top, pitch);
     }
     L.width = width > 0 ? width : 0;
     for (const DsLine& ln : L.lines)
@@ -1065,7 +1257,7 @@ int dsBitmapAdvance(const DsFace& face, int b, GdiProfile profile) {
     const Bitmap bm = face.family == "small fonts" ? Bitmap::SmallFonts
                       : face.family == "courier"   ? Bitmap::Courier
                                                    : Bitmap::MsSansSerif;
-    const GdiStrike* s = mapStrike(bm, face.em, profile);
+    const GdiStrike* s = bitmapFace(bm, face.em, false, profile).bm;
     if (b < 0) b = s->defaultChar;
     return b < s->first || b > 255 ? -1 : s->adv[b - s->first];
 }
