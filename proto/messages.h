@@ -510,6 +510,10 @@ struct Timing {  // S2C::Timing: [tick ms u32][client frame ms u32], each option
     std::optional<uint32_t> tickMs, frameMs;
 };
 
+struct IconSize {  // S2C::IconSize: world.icon_size
+    uint16_t width = 0, height = 0, flags = 0;
+};
+
 struct Gone {  // S2C::MobGone, S2C::ObjGone: [id u32]...; a trailing partial id is ignored
     std::vector<uint32_t> ids;
 };
@@ -582,7 +586,9 @@ Animate decodeAnimate(ByteSpan body);
 MeasureText decodeMeasureText(ByteSpan body);
 BrowseRsc decodeBrowseRsc(ByteSpan body);
 
-Text decodeText(ByteSpan body);      // never throws
+Text decodeText(ByteSpan body);          // never throws
+Text decodeClientScript(ByteSpan body);  // never throws
+IconSize decodeIconSize(ByteSpan body);
 Timing decodeTiming(ByteSpan body);  // never throws
 Gone decodeGone(ByteSpan body);      // never throws
 VisTurfs decodeVisTurfs(ByteSpan body);

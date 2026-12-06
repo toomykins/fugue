@@ -127,6 +127,10 @@ DesignGeometry designGeometry(const File& f, const Control& c, long long x, long
 // The same for a box of design extent dw x dh, the anchors read from `anchors` (nullptr = none).
 DesignGeometry designGeometry(const Elem* anchors, const Rect& box, int dw, int dh, long long x, long long y,
                               long long w, long long h);
+// A control's anchor1 / anchor2, false for `none`: absent, `none`, or negative (the skin editor writes `none` as -1,-1,
+// and stock keeps the size of a control whose anchor2 is -1,-1, as it does for `none`).
+bool anchorPoint(const Elem* e, const char* key, int64_t& x, int64_t& y);
+
 // A runtime control's pos / size / anchor1 / anchor2 props as an Elem, as layoutRuntime reads them.
 Elem runtimeElem(const PropStore& props, const std::string& name);
 // The box a runtime control of window `parent` is laid out in: the main window's client area, else the box the window

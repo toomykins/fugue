@@ -1,5 +1,9 @@
 #include "model/htmltext.h"
 
+#include <cctype>
+#include <utility>
+#include <vector>
+
 #include <cstdint>
 #include <map>
 
@@ -252,6 +256,88 @@ std::string htmlEscape(std::string_view s) {
         }
     }
     return o;
+}
+
+std::vector<ScriptBlock> scriptTagBlocks(std::string_view script) {
+    std::vector<ScriptBlock> out;
+    const auto alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c; };
+    size_t at = 0;
+    while ((at = script.find('<', at)) != std::string_view::npos) {
+        if (at + 1 >= script.size() || !alpha(script[at + 1])) {
+            at++;
+            continue;
+        }
+        ScriptBlock b;
+        size_t n = at + 1;
+        while (n < script.size() && (alpha(script[n]) || (script[n] >= '0' && script[n] <= '9')))
+            b.tag += lower(script[n++]);
+        const size_t open = script.find('>', n);
+        if (open == std::string_view::npos) break;
+        const std::string close = "</" + b.tag;
+        size_t end = script.size(), innerEnd = script.size();
+        for (size_t i = open + 1; i + close.size() <= script.size(); i++) {
+            size_t j = 0;
+            while (j < close.size() && lower(script[i + j]) == close[j]) j++;
+            if (j < close.size()) continue;
+            innerEnd = i;
+            const size_t gt = script.find('>', i);
+            end = gt == std::string_view::npos ? script.size() : gt + 1;
+            break;
+        }
+        b.inner = std::string(script.substr(open + 1, innerEnd - open - 1));
+        b.whole = std::string(script.substr(at, end - at));
+        out.push_back(std::move(b));
+        at = end;
+    }
+    return out;
+}
+
+namespace {
+// HTML matches element names in any case and the DM reference writes `BODY {...}`, but Qt matches them only in lower
+// case. Lowers the element names of every selector; classes, ids, pseudo-classes, attribute selectors, at-rules,
+// comments and declarations keep their case.
+std::string lowerTypeSelectors(std::string css) {
+    auto ident = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' ||
+               static_cast<unsigned char>(c) >= 0x80;
+    };
+    int depth = 0, bracket = 0;
+    for (size_t i = 0; i < css.size(); i++) {
+        char c = css[i];
+        if (c == '/' && i + 1 < css.size() && css[i + 1] == '*') {
+            size_t end = css.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+        } else if (c == '{') {
+            depth++;
+        } else if (c == '}') {
+            if (depth > 0) depth--;
+        } else if (depth == 0 && c == '[') {
+            bracket++;
+        } else if (depth == 0 && c == ']') {
+            if (bracket > 0) bracket--;
+        } else if (depth == 0 && bracket == 0 && std::isalpha(static_cast<unsigned char>(c)) &&
+                   (i == 0 || (!ident(css[i - 1]) && css[i - 1] != '.' && css[i - 1] != '#' && css[i - 1] != ':' &&
+                               css[i - 1] != '@'))) {
+            for (; i < css.size() && ident(css[i]); i++)
+                css[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(css[i])));
+            i--;
+        }
+    }
+    return css;
+}
+}  // namespace
+
+std::string scriptStyleSheet(std::string_view script) {
+    std::string css;
+    for (const ScriptBlock& b : scriptTagBlocks(script)) {
+        if (b.tag != "style") continue;
+        if (!css.empty()) css += '\n';
+        css += b.inner;
+    }
+    if (css.size() > kMaxScriptStyleSheet) css.resize(kMaxScriptStyleSheet);
+    return lowerTypeSelectors(std::move(css));
 }
 
 }  // namespace fugue::model

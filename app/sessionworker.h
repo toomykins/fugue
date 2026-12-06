@@ -113,6 +113,7 @@ signals:
     void externalLink(const QString& url);  // link(url) to a web or mail address, for the desktop to open
     void worldAddress(const QString& host, quint16 port);  // a link() moved this window to another server address
     void worldName(const QString& name);
+    void clientScript(const QString& script);  // client.script, when it changes
     void mapMenuReady(const fugue::shell::MapMenu& menu);
     void mapFrameAvailable();                 // coalesced notification only; renderer pulls the latest mailbox frame
     void mapViewSize(int columns, int rows);  // displayed tile extent from Bounds; zero clears the grid

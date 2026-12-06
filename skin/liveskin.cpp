@@ -170,7 +170,7 @@ void nameBlockClobber(char (&block)[8]) { block[6] = block[7] = '\x01'; }  // ne
 bool boxFreeGeometry(const Elem* e, const std::string& param) {
     if (!e) return false;
     int64_t x1 = 0, y1 = 0, x2 = 0, y2 = 0;
-    bool a1 = e->point("anchor1", x1, y1), a2 = e->point("anchor2", x2, y2);
+    bool a1 = anchorPoint(e, "anchor1", x1, y1), a2 = anchorPoint(e, "anchor2", x2, y2);
     if (param == "pos") return !a1 || (x1 == 0 && y1 == 0);
     int64_t w = 0, h = 0;
     if (!e->size("size", w, h) || w <= 0 || h <= 0) return false;

@@ -48,6 +48,16 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.5.10" date="2026-12-07">
+      <description>
+        <p>A world's client.script now applies: its style sheet styles the chat, its macros bind keys, and its welcome
+        text is shown. Skins that write an unset anchor as -1,-1 keep their buttons, so Paradise's Say, Me and OOC
+        buttons show again. Chat and tgui settings saved by a server's pages are kept between runs, one store per
+        server. Text a server sends to the chat or an alert can no longer make the client read local files. The pager's
+        selected tab is the dark one, as in stock, and a mob that turns away and back no longer draws blank for half a
+        second.</p>
+      </description>
+    </release>
     <release version="0.5.9" date="2026-11-29">
       <description>
         <p>Security fix: each server now gets its own resource cache, so one server can no longer place files that a

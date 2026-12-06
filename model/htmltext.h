@@ -4,6 +4,7 @@
 #pragma once
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace fugue::model {
 
@@ -13,5 +14,16 @@ std::string decodeChatHTML(std::string_view raw);
 std::string stripChatMarkup(std::string_view markup);
 // HTML escape: & ' < > " -> &amp; &#39; &lt; &gt; &#34;
 std::string htmlEscape(std::string_view s);
+// The <tag>...</tag> blocks of a client.script, in order. DM Script sends each to the player's terminal; a <STYLE>
+// block is the terminal's style sheet. Tag names are lower-cased; an unclosed block runs to the end of the script.
+struct ScriptBlock {
+    std::string tag, inner, whole;
+};
+std::vector<ScriptBlock> scriptTagBlocks(std::string_view script);
+// The CSS of every <STYLE> block, joined by newlines, with element names lowered (Qt matches only lower case), at most
+// kMaxScriptStyleSheet bytes: Qt re-parses the sheet on every write of a chat log, so a server cannot make that cost
+// unbounded.
+inline constexpr size_t kMaxScriptStyleSheet = 256 * 1024;
+std::string scriptStyleSheet(std::string_view script);
 
 }  // namespace fugue::model

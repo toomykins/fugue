@@ -145,6 +145,8 @@ struct World {
     uint32_t clientAppid = 0;
     bool haveClientAppid = false;
     std::string chatControl, hostMessage;
+    std::string clientScript;                // client.script, as S2C::ClientScript sent it
+    uint16_t iconWidth = 0, iconHeight = 0;  // world.icon_size from S2C::IconSize; 0 = not sent
     SessionEnd sessionEnd;
 
     bool haveEye = false;
@@ -400,8 +402,8 @@ constexpr int64_t kDefaultTickNanos = 100'000'000;
 constexpr int64_t kAnimUnitNanos = 100'000'000;
 constexpr int kGlideThresholdTiles = 1;
 constexpr int kDefaultIconSize = 32;
-// The world's icon size: the eye's step_size, since a movable's default step_size is world.icon_size.
-// Falls back to kDefaultIconSize.
+// The world's icon size: world.icon_size's width, else the eye's step_size (a movable's default step_size is
+// world.icon_size), else kDefaultIconSize.
 int iconSizeOf(const World& w);
 
 // The glide rate of a glide_size of 0, px per tick.

@@ -45,6 +45,7 @@ public:
     }
     // The player's own lists (Client > Macros..., skin/usermacros.h): consulted only for keys the skin's set leaves unbound.
     void setUserMacros(const skin::MacroSet& game, const skin::MacroSet& global);
+    void setScriptMacros(const skin::MacroSet& script) { script_ = script; }  // client.script's, lowest
     // Client-only shortcut: .clientmenu press bindings in the user's game list, else global list,
     // else CTRL+M. These take priority over game macros, including Any/Any+UP.
     void setClientWindow(SkinWindow* window);
@@ -64,7 +65,7 @@ signals:
     void macroFired(const QString& anyKey, const QString& command, bool up);
 
 private:
-    skin::MacroSet macros_, userGame_, userGlobal_;
+    skin::MacroSet macros_, userGame_, userGlobal_, script_;
     QPointer<SkinWindow> clientWindow_;
     std::vector<skin::MacroKey> clientMenuKeys_;
     QSet<int> clientMenuHeld_;

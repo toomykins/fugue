@@ -80,26 +80,28 @@ bool editUserMacro(MacroSet& s, const std::string& oldSpec, const std::string& s
 }
 
 template <class Pick>
-static const MacroEntry* layered(const MacroSet* skin, const MacroSet& game, const MacroSet& global, Pick pick) {
+static const MacroEntry* layered(const MacroSet* skin, const MacroSet& game, const MacroSet& global,
+                                 const MacroSet* script, Pick pick) {
     if (skin)
         if (const MacroEntry* e = pick(*skin)) return e->disabled ? nullptr : e;  // in use by the skin
-    for (const MacroSet* s : {&game, &global})
-        if (const MacroEntry* e = pick(*s); e && !e->disabled) return e;
+    for (const MacroSet* s : {&game, &global, script})
+        if (const MacroEntry* e = s ? pick(*s) : nullptr; e && !e->disabled) return e;
     return nullptr;
 }
 
 const MacroEntry* lookupLayered(const MacroSet* skin, const MacroSet& game, const MacroSet& global, const MacroKey& k,
-                                bool repeat) {
-    return lookupHeld({skin, &game, &global}, k, repeat);
+                                bool repeat, const MacroSet* script) {
+    return lookupHeld({skin, &game, &global, script}, k, repeat);
 }
 
-HeldMatch matchLayered(const MacroSet* skin, const MacroSet& game, const MacroSet& global, const MacroKey& k) {
-    return matchHeld({skin, &game, &global}, k);
+HeldMatch matchLayered(const MacroSet* skin, const MacroSet& game, const MacroSet& global, const MacroKey& k,
+                       const MacroSet* script) {
+    return matchHeld({skin, &game, &global, script}, k);
 }
 
 const MacroEntry* lookupLayeredAny(const MacroSet* skin, const MacroSet& game, const MacroSet& global,
-                                   const MacroKey& k, bool repeat) {
-    return layered(skin, game, global, [&](const MacroSet& s) { return s.findAny(k, repeat); });
+                                   const MacroKey& k, bool repeat, const MacroSet* script) {
+    return layered(skin, game, global, script, [&](const MacroSet& s) { return s.findAny(k, repeat); });
 }
 
 std::string userMacrosPath(const std::string& stateDir, const std::string& worldKey) {

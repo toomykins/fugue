@@ -75,10 +75,10 @@ QComboBox QLineEdit { border:none; padding:0; background:transparent; }
 QComboBox QAbstractItemView { background:#2b2b2b; color:white; border:1px solid #777; selection-background-color:#3d6fd8; }
 QListWidget { background:#000000; border:none; outline:none; }
 QTabWidget::pane { border:1px solid #4a4a4a; background:#000000; top:-1px; }
-QTabBar::tab { background:#0c0c0c; color:white; font-weight:bold; border:1px solid #5a5a5a; border-bottom:none;
+QTabBar::tab { background:#3a3a3a; color:white; font-weight:bold; border:1px solid #5a5a5a; border-bottom:none;
   border-top-left-radius:4px; border-top-right-radius:4px; padding:3px 9px; margin-right:2px; }
-QTabBar::tab:selected { background:#4a4a4a; }
-QTabBar::tab:hover:!selected { background:#262626; }
+QTabBar::tab:selected { background:#000000; }
+QTabBar::tab:hover:!selected { background:#4a4a4a; }
 QTabBar::tab:disabled { color:#7a7a7a; }
 QPlainTextEdit, QTableWidget { background:#101010; color:#dddddd; border:1px solid #444; }
 QTableWidget { alternate-background-color:#1c1c1c; gridline-color:#333; }

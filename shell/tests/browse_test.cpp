@@ -526,6 +526,28 @@ private slots:
            "}).then(function (v) { window.hs = String(v); })");
         QVERIFY(QTest::qWaitFor([&] { return evs(p, "window.hs") == "v1"; }, 5000));
     }
+    // The store is a per-server file: a value set in one run is there in the next, and another server's file is apart.
+    void hubStoragePersists() {
+        QTemporaryDir d;
+        const QString a = d.path() + "/hub/a_1.json", b = d.path() + "/hub/b_2.json";
+        host->setHubStorePath(a);
+        BrowserPane* p = host->paneFor("pop2");
+        ev(p, "window.hs = ''; hubStorage.setItem('theme', 'dark').then(function () { window.hs = 'set'; })");
+        QVERIFY(QTest::qWaitFor([&] { return evs(p, "window.hs") == "set"; }, 5000));
+        QFile f(a);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.readAll().contains("\"theme\":\"dark\""));
+        auto get = [&](const QString& path) {
+            host->setHubStorePath(path);
+            ev(p, "window.hs = '?'; hubStorage.getItem('theme').then(function (v) { window.hs = String(v); })");
+            QVERIFY(QTest::qWaitFor([&] { return evs(p, "window.hs") != "?"; }, 5000));
+        };
+        get(b);
+        QCOMPARE(evs(p, "window.hs"), QString("null"));
+        get(a);
+        QCOMPARE(evs(p, "window.hs"), QString("dark"));
+        host->setHubStorePath(QString());
+    }
     void aPageCannotTakeThePaneToAForeignSite() {
         BrowserPane* p = host->paneFor("pop2");
         ev(p, "location = 'https://example.invalid/'");

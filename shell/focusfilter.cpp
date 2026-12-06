@@ -345,11 +345,12 @@ bool FocusFilter::route(Zone z, int key, Qt::KeyboardModifiers mods, Ev ev, cons
     held.shift = (mods & Qt::ShiftModifier) || key == Qt::Key_Shift;
     held.alt = (mods & Qt::AltModifier) || key == Qt::Key_Alt;
     const skin::MacroSet* set = have_ ? &macros_ : nullptr;
-    // The skin's set first; the player's lists only for a key it leaves unbound (skin/usermacros.h).
-    const skin::MacroEntry* anyMe = any ? skin::lookupLayeredAny(set, userGame_, userGlobal_, held, false) : nullptr;
+    // The skin's set first; the player's lists, then client.script's, only for a key it leaves unbound (skin/usermacros.h).
+    const skin::MacroEntry* anyMe =
+        any ? skin::lookupLayeredAny(set, userGame_, userGlobal_, held, false, &script_) : nullptr;
     const skin::MacroEntry* ownMe = nullptr;
     if (own && ev == Ev::Press) {
-        skin::HeldMatch m = skin::matchLayered(set, userGame_, userGlobal_, mk);
+        skin::HeldMatch m = skin::matchLayered(set, userGame_, userGlobal_, mk, &script_);
         ownMe = m.press ? m.press : m.rep;
         auto h = pressMods_.find(key);
         if (h != pressMods_.end()) {
@@ -358,7 +359,7 @@ bool FocusFilter::route(Zone z, int key, Qt::KeyboardModifiers mods, Ev ev, cons
         }
         if (m.rep && !m.press && !modifierKey) startRepeat(key);
     } else if (own) {
-        ownMe = skin::lookupLayered(set, userGame_, userGlobal_, mk, repeat);
+        ownMe = skin::lookupLayered(set, userGame_, userGlobal_, mk, repeat, &script_);
     }
     if (up) repeating_.erase(std::remove(repeating_.begin(), repeating_.end(), key), repeating_.end());
     if (!anyMe && !ownMe) {

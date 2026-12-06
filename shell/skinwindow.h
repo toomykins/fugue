@@ -91,8 +91,10 @@ public:
     void setSpaceCompleter(SpaceCompleter c) { spaceCompleter_ = std::move(c); }
 
     void appendChat(const QStringList& html);
-    void setStat(const QString& html);    // HTML stat text; the INFO control uses setStatView()
-    void setStatView(const StatView& v);  // the model's tab strip + rows (shell/statpanelwidget.h)
+    void setOutputStyle(const QString& css);  // client.script's <STYLE> sheets, applied to every OUTPUT control
+    void editCommand(const QString& text);    // puts text in the command bar for the player to finish
+    void setStat(const QString& html);        // HTML stat text; the INFO control uses setStatView()
+    void setStatView(const StatView& v);      // the model's tab strip + rows (shell/statpanelwidget.h)
     // browse() traffic from the session thread, as queued signals. Routing (skin control or popup, READY gating, the
     // chat page) is done by the BrowseHost (shell/browsehost.h).
     void showBrowse(const QString& name, const QString& params, const QString& html,
@@ -245,6 +247,9 @@ private:
     std::multimap<std::string, QAction*> menuActs_;
     std::map<std::string, bool> menuChk_;
     QList<QTextBrowser*> outputs_;
+    QList<QLineEdit*> inputs_;
+    QString outputCss_;
+    QString chatLog() const;
     QList<StatPanelWidget*> infos_;
     StatView statView_;
     QHash<QString, BrowserPane*> browsers_;  // by control name (the part after the last '.')

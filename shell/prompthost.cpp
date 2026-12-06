@@ -123,6 +123,7 @@ QDialog* PromptHost::build(const PromptRequest& r) {
     auto* lay = new QVBoxLayout(d);
     auto* msg = new QLabel(r.message, d);
     msg->setObjectName("promptMessage");
+    msg->setTextFormat(Qt::PlainText);  // stock shows the message as text; markup would also load local files
     msg->setWordWrap(true);
     msg->setTextInteractionFlags(Qt::TextSelectableByMouse);
     msg->setMinimumWidth(280);

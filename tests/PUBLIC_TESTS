@@ -7,6 +7,8 @@ tests/PUBLIC_TESTS
 tests/testenv.h
 
 # --- headless client logic, inline bytes only
+tests/dec_008d_00c8_test.cpp
+tests/scriptmacros_test.cpp
 tests/audio_sink_test.cpp
 tests/platform_test.cpp
 tests/browsing_test.cpp

@@ -62,7 +62,9 @@ public:
     void setHiddenWindowPredicate(std::function<bool(const QString&)> f) { hiddenWindow_ = std::move(f); }
     // The chat lines already shown (replayed into the chat page when it first appears).
     void setChatBacklog(std::function<QStringList()> f) { backlog_ = std::move(f); }
+    // The file behind the pages' window.hubStorage, one per server; replaces the store held until now.
     void setHubStorePath(const QString& p);
+    static constexpr qsizetype kHubStoreCap = 5 * 1024 * 1024;  // characters of keys and values, like localStorage
 
     void open(const QString& name, const QString& params, const QString& html, quint64 skinRevision = ~quint64(0));
     void close(const QString& name);

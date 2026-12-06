@@ -89,8 +89,8 @@ Rect anchorRect(const Elem& e, const GeomOverride& ov, int dw, int dh, const Rec
         if (sh <= 0) sh = dh - py;
     }
     int64_t a1x = 0, a1y = 0, a2x = 0, a2y = 0;
-    bool ok1 = e.point("anchor1", a1x, a1y);
-    bool ok2 = e.point("anchor2", a2x, a2y);
+    bool ok1 = anchorPoint(&e, "anchor1", a1x, a1y);
+    bool ok2 = anchorPoint(&e, "anchor2", a2x, a2y);
     int x1 = box.x0 + anchorAxis(px, a1x, ok1, dw, box.dx());
     int y1 = box.y0 + anchorAxis(py, a1y, ok1, dh, box.dy());
     int x2 = box.x0 + anchorAxis(px + sw, a2x, ok2, dw, box.dx());
@@ -115,6 +115,8 @@ bool pairOf(const std::string& v, const char* sep, int64_t& a, int64_t& b) {
     return true;
 }
 
+bool anchorPair(const std::string& v, int64_t& x, int64_t& y) { return pairOf(v, ",", x, y) && x >= 0 && y >= 0; }
+
 // "A,B" / "AxB" where A and B may be fractional (tgui and vg's tooltip.js send device pixels), divided by scale.
 bool scaledPair(const std::string& v, char sep, double scale, int64_t& a, int64_t& b) {
     const char* s = v.c_str();
@@ -132,6 +134,10 @@ bool scaledPair(const std::string& v, char sep, double scale, int64_t& a, int64_
 
 }  // namespace
 
+bool anchorPoint(const Elem* e, const char* key, int64_t& x, int64_t& y) {
+    return e && e->point(key, x, y) && x >= 0 && y >= 0;
+}
+
 Rect runtimeRect(const File& f, const std::string& window, const Rect& box, const std::string& pos,
                  const std::string& size, const std::string& anchor1, const std::string& anchor2, double scale) {
     int dw = box.dx(), dh = box.dy();
@@ -142,7 +148,7 @@ Rect runtimeRect(const File& f, const std::string& window, const Rect& box, cons
     if (sw <= 0) sw = dw - px;
     if (sh <= 0) sh = dh - py;
     int64_t a1x = 0, a1y = 0, a2x = 0, a2y = 0;
-    bool ok1 = pairOf(anchor1, ",", a1x, a1y), ok2 = pairOf(anchor2, ",", a2x, a2y);
+    bool ok1 = anchorPair(anchor1, a1x, a1y), ok2 = anchorPair(anchor2, a2x, a2y);
     int x1 = box.x0 + anchorAxis(px, a1x, ok1, dw, box.dx());
     int y1 = box.y0 + anchorAxis(py, a1y, ok1, dh, box.dy());
     int x2 = box.x0 + anchorAxis(px + sw, a2x, ok2, dw, box.dx());
@@ -162,8 +168,8 @@ Rect runtimeRect(const File& f, const std::string& window, const Rect& box, cons
 DesignGeometry designGeometry(const Elem* anchors, const Rect& box, int dw, int dh, long long x, long long y,
                               long long w, long long h) {
     int64_t a1x = 0, a1y = 0, a2x = 0, a2y = 0;
-    bool ok1 = anchors && anchors->point("anchor1", a1x, a1y);
-    bool ok2 = anchors && anchors->point("anchor2", a2x, a2y);
+    bool ok1 = anchorPoint(anchors, "anchor1", a1x, a1y);
+    bool ok2 = anchorPoint(anchors, "anchor2", a2x, a2y);
     // anchorAxis undone: the design coordinate that the anchor formula moves to `actual` in this box.
     auto design = [](long long actual, int64_t pct, bool ok, int designExtent, int actualExtent) {
         if (!ok || pct < 0) return actual;
@@ -246,7 +252,7 @@ const Elem* principalControl(const Block* b) {
     for (const Elem* e : ctl) {
         if (!e->boolv("is-visible", true)) continue;
         int64_t x1, y1, x2, y2;
-        bool ok1 = e->point("anchor1", x1, y1), ok2 = e->point("anchor2", x2, y2);
+        bool ok1 = anchorPoint(e, "anchor1", x1, y1), ok2 = anchorPoint(e, "anchor2", x2, y2);
         if (ok1 && ok2 && x1 == 0 && y1 == 0 && x2 == 100 && y2 == 100) return e;
     }
     for (const Elem* e : ctl)

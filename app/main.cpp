@@ -36,12 +36,14 @@
 #include "shell/screenshot.h"
 #include "shell/macrodialog.h"
 #include "model/browsing.h"
+#include "model/htmltext.h"
 #include "net/guest.h"
 #include "net/input.h"
 #include "shell/serverkey.h"
 #include "shell/skinsync.h"
 #include "shell/skinwindow.h"
 #include "shell/ttmetrics.h"
+#include "skin/scriptmacros.h"
 #include "skin/usermacros.h"
 #include "skin/winset.h"
 #include "net/guest.h"
@@ -596,6 +598,15 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     QObject::connect(&worker, &SessionWorker::browseClosed, &win, &fugue::shell::SkinWindow::closeBrowse);
     QObject::connect(&worker, &SessionWorker::outputFile, &win, &fugue::shell::SkinWindow::showOutputFile);
     QObject::connect(&worker, &SessionWorker::pageCall, &win, &fugue::shell::SkinWindow::pageCall);
+    QObject::connect(&worker, &SessionWorker::clientScript, &win, [&](const QString& script) {
+        const std::string text = script.toStdString();
+        win.setOutputStyle(QString::fromStdString(fugue::model::scriptStyleSheet(text)));
+        filt.setScriptMacros(fugue::skin::parseScriptMacros(text));
+        QStringList shown;  // DM Script sends every other <tag> block to the terminal
+        for (const fugue::model::ScriptBlock& b : fugue::model::scriptTagBlocks(text))
+            if (b.tag != "style") shown << QString::fromStdString(b.whole);
+        if (!shown.isEmpty()) win.appendChat(shown);
+    });
     QObject::connect(&worker, &SessionWorker::worldName, &win, [&](const QString& name) {
         worldTitle = name;
         win.setWorldName(name);
@@ -643,7 +654,13 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     // The player's per-server macro list follows the window to a linked server, and stays across a link to the same one.
     fugue::shell::ServerKey serverKey(QString::fromStdString(cfg.host), cfg.port);
     QObject::connect(&worker, &SessionWorker::worldAddress, &serverKey, &fugue::shell::ServerKey::moved);
+    // window.hubStorage is kept per server too, under the web storage the cache clear wipes.
+    auto hubStorePath = [&](const std::string& host, int port) {
+        return QString::fromStdString(macroDir + "/web/hub/" + fugue::skin::worldKeyFor(host, port) + ".json");
+    };
+    win.browseHost()->setHubStorePath(hubStorePath(cfg.host, cfg.port));
     QObject::connect(&serverKey, &fugue::shell::ServerKey::changed, &win, [&](const QString& host, quint16 port) {
+        win.browseHost()->setHubStorePath(hubStorePath(host.toStdString(), port));
         gameMacrosPath = fugue::skin::userMacrosPath(macroDir, fugue::skin::worldKeyFor(host.toStdString(), port));
         userGame = fugue::skin::loadUserMacros(gameMacrosPath);
         filt.setUserMacros(userGame, userGlobal);
@@ -670,8 +687,13 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
                      [&](const QString& k, const QString& c, bool up) {
                          std::fprintf(stderr, "[app] MACRO %s%s => %s\n", k.toUtf8().constData(), up ? "+UP" : "",
                                       c.toUtf8().constData());
-                         for (const std::string& line : fugue::shell::macroCommandLines(c.toStdString()))
-                             routeAndRun(win.expandMapCommandParams(line), k.toStdString(), up);
+                         for (const std::string& line : fugue::shell::macroCommandLines(c.toStdString())) {
+                             constexpr std::string_view edit = fugue::skin::kScriptEditSuffix;
+                             if (line.size() >= edit.size() && line.ends_with(edit))
+                                 win.editCommand(QString::fromStdString(line.substr(0, line.size() - edit.size())));
+                             else
+                                 routeAndRun(win.expandMapCommandParams(line), k.toStdString(), up);
+                         }
                      });
     QObject::connect(&worker, &SessionWorker::frameTiming, &filt, &fugue::shell::FocusFilter::setFrameTiming);
     // Refusals are printed in red, as stock DreamSeeker does. The font tag also makes the pane parse the line as rich

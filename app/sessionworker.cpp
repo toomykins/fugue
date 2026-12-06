@@ -637,6 +637,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     shell::StatThumbnails statThumbnails;
     std::optional<shell::StatView> lastStatView;  // none yet: a session's first view replaces the last session's panel
     QString lastName;
+    std::string lastScript;
     int64_t lastTickNs = 0, lastFrameNs = 0;
     // A line with `\icon` tags waits (in order) for their files; after kChatIconWaitMs the tags are dropped.
     QStringList chatHeld;
@@ -1486,6 +1487,10 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         if (QString n = QString::fromStdString(w.name); n != lastName) {
             lastName = n;
             emit worldName(n);
+        }
+        if (w.clientScript != lastScript) {
+            lastScript = w.clientScript;
+            emit clientScript(QString::fromStdString(lastScript));
         }
         // The main window icon is re-resolved when its value changes, and on every tick until its file arrives.
         if (skin::IconResolver::Out io; icon.update(feed.live().mainIcon(), io)) {

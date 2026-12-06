@@ -14,6 +14,7 @@
 #include <QActionGroup>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QImage>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -31,6 +32,7 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QWindow>
 #include <cstdio>
 #include "model/browsing.h"
@@ -46,6 +48,24 @@
 namespace fugue::shell {
 
 namespace {
+// An OUTPUT control's document. Server HTML and client.script CSS reach it, and Qt would read any local path an <img> or
+// a url() names: a declined resource falls through to the document's own file loader and then to the image handler's.
+// Chat icons are inline data: images (shell/chaticons.h), so anything else is answered with a blank image, which stops
+// both fallbacks.
+class OutputDocument : public QTextDocument {
+public:
+    using QTextDocument::QTextDocument;
+
+protected:
+    QVariant loadResource(int type, const QUrl& name) override {
+        if (name.scheme().compare("data", Qt::CaseInsensitive) == 0) return QTextDocument::loadResource(type, name);
+        if (type != QTextDocument::ImageResource) return QVariant();
+        QImage none(1, 1, QImage::Format_ARGB32);
+        none.fill(Qt::transparent);
+        return none;
+    }
+};
+
 // A space typed at the end of the command bar asks the completer (`say` becomes `say "`). Anywhere else, or when
 // the completer declines, the space types normally.
 class SpaceCompleterFilter : public QObject {
@@ -278,6 +298,7 @@ void SkinWindow::clearWidgets() {
     widgets_.clear();
     types_.clear();
     outputs_.clear();
+    inputs_.clear();
     infos_.clear();
     browsers_.clear();
     map_ = nullptr;
@@ -481,14 +502,17 @@ QWidget* SkinWindow::makeWidget(const skin::Control& c) {
         w = sp;
     } else if (c.type == "OUTPUT") {
         auto* tb = new QTextBrowser(this);
+        tb->setDocument(new OutputDocument(tb));
         tb->setOpenLinks(false);
         tb->setProperty("fugueZone", "output");
         outputs_.append(tb);
-        tb->setHtml(chat_.join("<br>"));
+        tb->document()->setDefaultStyleSheet(outputCss_);
+        tb->setHtml(chatLog());
         tb->verticalScrollBar()->setValue(tb->verticalScrollBar()->maximum());
         w = tb;
     } else if (c.type == "INPUT") {
         auto* le = wirePaste(new QLineEdit(this));
+        inputs_.append(le);
         // The INPUT's `command` (kept in "fugueInputCommand" by applyProps). A `!text` command is a sticky default
         // that the bar returns to after every send. A bare `text` is put in front of what the player typed. With a
         // `!say "` default in force, Enter on `say "hello` sends say("hello") and the bar goes back to `say "`.
@@ -1302,7 +1326,32 @@ void SkinWindow::appendChat(const QStringList& html) {
         return;
     }
     for (auto* o : outputs_) {
-        for (const QString& h : html) o->append(h);
+        for (const QString& h : html) o->append("<body>" + h + "</body>");
+        o->verticalScrollBar()->setValue(o->verticalScrollBar()->maximum());
+    }
+}
+
+// Qt applies a stylesheet's body rules only inside a <body> element, so every write to an OUTPUT control is wrapped.
+// The first visible INPUT control, else the first one.
+void SkinWindow::editCommand(const QString& text) {
+    QLineEdit* target = nullptr;
+    for (QLineEdit* le : inputs_)
+        if (!target || (le->isVisible() && !target->isVisible())) target = le;
+    if (!target) return;
+    target->setText(text);
+    target->setFocus();
+    target->end(false);
+}
+
+QString SkinWindow::chatLog() const { return "<body>" + chat_.join("<br>") + "</body>"; }
+
+// Qt applies a default stylesheet when HTML is parsed, so the log is re-set to restyle what is already shown.
+void SkinWindow::setOutputStyle(const QString& css) {
+    if (css == outputCss_) return;
+    outputCss_ = css;
+    for (auto* o : outputs_) {
+        o->document()->setDefaultStyleSheet(css);
+        o->setHtml(chatLog());
         o->verticalScrollBar()->setValue(o->verticalScrollBar()->maximum());
     }
 }

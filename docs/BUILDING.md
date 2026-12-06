@@ -16,8 +16,23 @@ For Linux and macOS: a C++20 compiler (g++ 12 or newer, or a recent Xcode/Apple 
 | Arch | `sudo pacman -S base-devel cmake ninja pkgconf qt6-base qt6-shadertools qt6-webengine qt6-webchannel zlib libjpeg-turbo libopenmpt` |
 
 The distribution must supply Qt 6.7+ and matching private headers. Older packages
-(such as Ubuntu 24.04's Qt 6.4) cannot build the MAP renderer; use a newer Qt SDK or
-configure `-DFUGUE_HEADLESS_ONLY=ON` for the non-GUI modules.
+(such as Ubuntu 24.04's Qt 6.4) cannot build the MAP renderer. On such a host, build in the Flatpak SDK instead
+(below), or configure `-DFUGUE_HEADLESS_ONLY=ON` for the non-GUI modules.
+
+### Building in the Flatpak SDK
+
+`tools/sdk.sh` builds and tests in the same KDE SDK and QtWebEngine base app as the Flatpak, with nothing else installed
+on the host but `flatpak` (and Xvfb, for the tests):
+
+```bash
+flatpak install --user flathub org.kde.Sdk//6.10 io.qt.qtwebengine.BaseApp//6.10
+tools/sdk.sh build                 # configures build/ on first use; FUGUE_SDK_JOBS=N for more than 2 jobs
+tools/sdk.sh test -R '^shell_'     # ctest arguments; runs on one private Xvfb display the script starts on the host
+tools/sdk.sh shell                 # a shell in the SDK with the same environment
+```
+
+It configures with `-DFUGUE_TEST_XVFB=OFF`, because the SDK has no Xvfb of its own, and runs WebEngine without
+Chromium's sandbox, as the Flatpak does. `FUGUE_SDK_BUILD` selects another build directory.
 
 On Linux, running the tests also requires Xvfb and Mesa's OpenGL (Debian/Ubuntu: `xvfb libgl1-mesa-dri libglx-mesa0`,
 Fedora: `xorg-x11-server-Xvfb mesa-dri-drivers`, Arch: `xorg-server-xvfb mesa`); see [Tests](#tests).

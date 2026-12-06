@@ -55,6 +55,7 @@ enum Type : uint16_t {
     Hud = 0x0076,               // client.screen membership
     Link = 0x0079,              // link(url)
     Browse = 0x0084,            // browse(html, params)
+    ClientScript = 0x008d,      // client.script: <STYLE> sheets for output controls, and macros
     Probe = 0x008f,             // a liveness probe: answered with ProbeEcho carrying the same body
     ProbeEcho = 0x0090,         // the echo of the client's Probe
     Alert = 0x0092,             // an alert() prompt
@@ -69,6 +70,7 @@ enum Type : uint16_t {
     WinShow = 0x00b2,           // winshow(window, flag)
     HostMessage = 0x00b6,       // a message from the host, shown as a `*** ... ***` chat line
     FlickTarget = 0x00c7,       // sent before a flick: the atom it plays on, and its appearance
+    IconSize = 0x00c8,          // world.icon_size: [width u16][height u16][flags u16]
     VisContents = 0x00d8,       // a turf's (or obj's, mob's) vis_contents, and a turf's appearance
     SkinResource = 0x00ef,      // the world's .dmf interface as a resource id
     Animate = 0x00f0,           // animate()

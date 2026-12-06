@@ -56,6 +56,17 @@ class PromptTest : public QObject {
     Q_OBJECT
 private slots:
     // ---------------------------------------------------------------- alert
+    void alertMessageIsPlainText() {
+        QWidget anchor;
+        PromptHost h(&anchor);
+        auto r = alertReq(6, {"OK"});
+        r.message = "<img src=\"/etc/hostname\"><b>x</b>";
+        h.present(r);
+        auto* msg = h.current()->findChild<QLabel*>("promptMessage");
+        QCOMPARE(msg->textFormat(), Qt::PlainText);
+        QCOMPARE(msg->text(), r.message);
+        h.current()->findChild<QPushButton*>("promptButton:OK")->click();
+    }
     void alertButtonsAndOneOutcome() {
         QWidget anchor;
         PromptHost h(&anchor);

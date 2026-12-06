@@ -5,6 +5,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QLockFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -106,6 +108,8 @@ BrowseHost::~BrowseHost() {
 
 void BrowseHost::setHubStorePath(const QString& p) {
     hubPath_ = p;
+    hub_.clear();
+    if (p.isEmpty()) return;
     QFile f(p);
     if (f.open(QIODevice::ReadOnly)) {
         QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
@@ -809,17 +813,30 @@ QString BrowseHost::handleCall(BrowserPane* from, const model::ByondUrl& u) {
         QJsonValue ret = QJsonValue::Null;
         if (op == "get") {
             if (hub_.contains(key)) ret = hub_.value(key);
-        } else if (op == "set")
-            hub_[key] = QString::fromStdString(u.get("value"));
-        else if (op == "remove")
+        } else if (op == "set") {
+            // A server's store is capped as a browser caps localStorage; a set past the cap is dropped.
+            QString value = QString::fromStdString(u.get("value"));
+            qsizetype size = key.size() + value.size();
+            for (auto it = hub_.cbegin(); it != hub_.cend(); ++it)
+                if (it.key() != key) size += it.key().size() + it.value().size();
+            if (size <= kHubStoreCap)
+                hub_[key] = value;
+            else
+                LOGB("hubStorage: set of %s refused, the store would pass %lld characters\n",
+                     key.left(80).toUtf8().constData(), (long long)kHubStoreCap);
+        } else if (op == "remove")
             hub_.remove(key);
         else if (op == "clear")
             hub_.clear();
         if (op != "get" && !hubPath_.isEmpty()) {
             QJsonObject o;
             for (auto it = hub_.begin(); it != hub_.end(); ++it) o[it.key()] = it.value();
-            QFile f(hubPath_);
-            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(QJsonDocument(o).toJson());
+            QDir().mkpath(QFileInfo(hubPath_).absolutePath());
+            QSaveFile f(hubPath_);
+            if (f.open(QIODevice::WriteOnly)) {
+                f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+                f.commit();
+            }
         }
         js = jsCallback(cb, ret);
     } else if (u.path.find_first_of(".:") != std::string::npos) {

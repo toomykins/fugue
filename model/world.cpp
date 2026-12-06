@@ -163,6 +163,7 @@ bool longGlideOf(const World& w, uint32_t appid) {
 
 // The world's icon size.
 int iconSizeOf(const World& w) {
+    if (w.iconWidth) return w.iconWidth;
     float s = bitsToFloat(w.stepSizeBits);
     return s > 0 ? int(s) : kDefaultIconSize;
 }
@@ -878,6 +879,12 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
             }
             return;
         }
+        case S2C::IconSize: {
+            auto m = decoded([&] { return proto::decodeIconSize(body); });
+            if (m && m->width && m->height) w.iconWidth = m->width, w.iconHeight = m->height;
+            return;
+        }
+        case S2C::ClientScript: w.clientScript = proto::decodeClientScript(body).text; return;
         case S2C::Timing: {
             // Each accepted in [10,1000] ms.
             proto::Timing m = proto::decodeTiming(body);
