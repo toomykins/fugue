@@ -2,7 +2,9 @@
 #include <QtTest>
 #include <QSet>
 #include "tests/testmain.h"
+#include <algorithm>
 #include <bit>
+#include <optional>
 #include "shell/entitymap.h"
 #include "shell/namedmap.h"
 #include "shell/tests/iconfixture.h"
@@ -56,6 +58,12 @@ struct Scene {
         return scene.prepare(w, terrain.prepare(w, {}, now, false), reader(), now, stats, true);
     }
 };
+shell::MapSprites ofKind(const shell::MapSprites& sprites, shell::MapSprite::Kind kind) {
+    shell::MapSprites out;
+    for (const auto& s : sprites)
+        if (s.kind == kind) out.push_back(s);
+    return out;
+}
 void feed(model::Session& s, uint16_t type, const Bytes& bytes) { s.ingest(type, bytes); }
 Bytes membership(uint32_t holder, uint16_t key, std::vector<model::VisReference> refs) {
     Bytes bytes(9, 0);
@@ -169,6 +177,163 @@ private slots:
         QCOMPARE(*restored[0].visHit, *local[0].visHit);
         restored[0].visHit = local[0].visHit;  // metadata values, not allocation identity
         QCOMPARE(restored, local);             // same authoritative identities, cached assets
+    }
+    // An item held in hand is a screen object (it has a screen_loc and is in client.screen) and a game can also put it in
+    // the player's vis_contents (vgstation13's ID card flash). Stock draws it in both places: as a HUD object, and on
+    // the holder at the holder's own position, whatever the item's screen_loc says. Observed in real BYOND 516.1689 with
+    // a small world: an obj with layer 5 in client.screen at "EAST-1,NORTH-1" and in a mob's vis_contents appears on the
+    // mob and in the corner; removing it from client.screen, or clearing its screen_loc, leaves the copy on the mob, and
+    // pixel offsets in its screen_loc move only the HUD copy.
+    void screenObjectInVisContentsDrawsOnHolder() {
+        auto w = world();  // holder 42 stands in the world at (6, 6); member 43 is 16 px to its right
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        Scene scene;
+        // Reference: the member as a plain vis_contents child, with no screen_loc.
+        const auto plain = ofKind(scene.draw(w), shell::MapSprite::Vis);
+        QCOMPARE(plain.size(), 1);
+
+        // Now the member is also a screen object with a screen_loc. First where it draws with no holder at all.
+        setFields(w.appearances[2], R"({"screenLoc":"1,1"})");
+        auto makeScreenObject = [&] {
+            w.hud[43] = {};
+            w.hudOrder = {43};
+            w.hudAppid[43] = 2;
+            w.hudIdentity[43] = {2, 100, 23};
+        };
+        makeScreenObject();
+        w.vis.erase(42);
+        const auto alone = ofKind(scene.draw(w), shell::MapSprite::Screen);
+        QCOMPARE(alone.size(), 1);
+
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        const auto both = scene.draw(w);
+        const auto onHolder = ofKind(both, shell::MapSprite::Vis);
+        const auto hud = ofKind(both, shell::MapSprite::Screen);
+        QCOMPARE(onHolder.size(), 1);  // before the fix a member with a screen_loc made the whole forest draw nothing
+        QCOMPARE(onHolder[0].atom, 43u);
+        QCOMPARE(onHolder[0].position, plain[0].position);  // the holder places it, not the screen_loc
+        QCOMPARE(hud.size(), 1);                            // and it is still a HUD object, where it was
+        QCOMPARE(hud[0].position, alone[0].position);
+
+        // A click on the copy on the holder names the member as a world object; on the HUD copy it is a screen click.
+        const auto frame = scene.terrain.prepare(w, {}, 1, false);
+        auto clickOn = [&](const shell::MapSprite& s) {
+            return shell::mapPointerAt(s.position - frame.source.topLeft() + QPoint(16, 16), {96, 96}, {3, 3},
+                                       frame.source, frame.geometry, "main.map", true, both);
+        };
+        const auto onMob = clickOn(onHolder[0]);
+        QVERIFY(onMob && onMob->visHit);
+        QVERIFY(!onMob->screen);
+        QCOMPARE(onMob->click.over.kind, proto::enc::RefObj);
+        QCOMPARE(onMob->click.over.ref, 43u);
+        const auto onHud = clickOn(hud[0]);
+        QVERIFY(onHud);
+        QVERIFY(onHud->screen);
+
+        // Pixel offsets in the member's screen_loc move the HUD copy only; screen y grows upwards, sprite y downwards.
+        setFields(w.appearances[2], R"({"screenLoc":"1:8,1:4"})");
+        const auto shifted = scene.draw(w);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Vis).size(), 1);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Vis)[0].position, plain[0].position);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Screen).size(), 1);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Screen)[0].position, alone[0].position + QPoint(8, -4));
+
+        // Taken out of client.screen, the screen_loc is still set and the copy on the holder stays.
+        w.hud.erase(43);
+        w.hudOrder.clear();
+        w.hudAppid.erase(43);
+        w.hudIdentity.erase(43);
+        const auto visOnly = scene.draw(w);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Vis).size(), 1);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Vis)[0].position, plain[0].position);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Screen).size(), 0);
+
+        // Control: the same screen object that is in no vis_contents is a plain screen object, and only that.
+        setFields(w.appearances[2], R"({"screenLoc":"1,1"})");
+        makeScreenObject();
+        w.vis.erase(42);
+        const auto hudOnly = scene.draw(w);
+        QCOMPARE(ofKind(hudOnly, shell::MapSprite::Vis).size(), 0);
+        QCOMPARE(ofKind(hudOnly, shell::MapSprite::Screen).size(), 1);
+    }
+    // The member's overlays and underlays can have a screen_loc of their own (an image's screen_loc). Stock ignores it
+    // on an overlay: the overlay is drawn on the atom, in the HUD copy and in the copy on the holder alike (real BYOND
+    // 516.1689, same small world with an image overlay at "EAST-1,NORTH-3").
+    void overlayScreenLocIsIgnoredOnAVisMember() {
+        auto w = world();
+        w.appearances[3] = w.appearances[2];
+        setFields(w.appearances[3], R"({})");
+        w.appearances[3].fields.iconResID = 0;
+        setFields(w.appearances[2], R"({"overlays":[3]})");
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        Scene scene;
+        auto positions = [](const shell::MapSprites& sprites, shell::MapSprite::Kind kind) {
+            std::vector<std::pair<int, int>> out;
+            for (const auto& s : ofKind(sprites, kind)) out.emplace_back(s.position.x(), s.position.y());
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto plain = positions(scene.draw(w), shell::MapSprite::Vis);
+        QVERIFY(plain.size() >= 2);  // the member and its overlay
+        setFields(w.appearances[3], R"({"screenLoc":"3,3"})");
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
+        setFields(w.appearances[2], R"({"overlays":[3],"screenLoc":"1,1"})");
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
+
+        // The HUD copy of the same member: its overlay is drawn on it wherever the overlay's own screen_loc points.
+        w.hud[43] = {};
+        w.hudOrder = {43};
+        w.hudAppid[43] = 2;
+        w.hudIdentity[43] = {2, 100, 23};
+        const auto withLoc = positions(scene.draw(w), shell::MapSprite::Screen);
+        setFields(w.appearances[3], R"({})");
+        const auto withoutLoc = positions(scene.draw(w), shell::MapSprite::Screen);
+        QVERIFY(withoutLoc.size() >= 2);  // the member and its overlay
+        QCOMPARE(withLoc, withoutLoc);
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);  // and the copy on the holder is unchanged
+    }
+    // A screen object whose vis_contents holds another screen object with a screen_loc of its own: stock draws the
+    // member inside the holder, at the holder's place, and also where the member's own screen_loc puts it; taken out of
+    // client.screen, only the copy inside the holder is left (real BYOND 516.1689, same small world).
+    void screenObjectHeldByScreenObject() {
+        auto w = world();
+        w.atoms[42].hasPos = false;  // the holder is a screen object only
+        setFields(w.appearances[1], R"({"screenLoc":"1,1"})");
+        w.appearances[1].fields.iconResID = 0;  // so that the holder itself draws
+        setFields(w.appearances[2], R"({"screenLoc":"3,3"})");
+        w.hud[42] = {};
+        w.hud[43] = {};
+        w.hudOrder = {42, 43};
+        w.hudAppid[42] = 1;
+        w.hudAppid[43] = 2;
+        w.hudIdentity[42] = {2, 99, 20};
+        w.hudIdentity[43] = {2, 100, 23};
+        Scene scene;
+        // A screen object's own sprite, or (inside) the copy of a member drawn inside a screen holder, which carries visHit.
+        auto screenAt = [](const shell::MapSprites& sprites, uint32_t atom, bool inside) {
+            for (const auto& s : ofKind(sprites, shell::MapSprite::Screen))
+                if (s.atom == atom && bool(s.visHit) == inside) return std::optional<QPoint>(s.position);
+            return std::optional<QPoint>();
+        };
+        const auto apart = scene.draw(w);
+        QVERIFY(screenAt(apart, 42, false) && screenAt(apart, 43, false));
+        QVERIFY(!screenAt(apart, 43, true));
+
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        const auto held = scene.draw(w);
+        const auto inside = screenAt(held, 43, true);
+        QVERIFY(inside);  // the member is drawn inside the holder although it has a screen_loc of its own
+        QCOMPARE(*inside - *screenAt(held, 42, false), QPoint(16, 0));  // at the holder, plus the member's pixel offset
+        QCOMPARE(screenAt(held, 43, false), screenAt(apart, 43, false));  // and still at its own screen_loc
+        QCOMPARE(screenAt(held, 42, false), screenAt(apart, 42, false));
+
+        w.hud.erase(43);
+        w.hudOrder = {42};
+        w.hudAppid.erase(43);
+        w.hudIdentity.erase(43);
+        const auto only = scene.draw(w);
+        QVERIFY(screenAt(only, 43, true));  // taken out of client.screen, the copy inside the holder stays
+        QVERIFY(!screenAt(only, 43, false));
     }
     void sharedGroupPlaybackAndRefusal() {
         shell::test::AttachmentTreeFixture f;

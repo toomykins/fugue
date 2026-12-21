@@ -2442,7 +2442,9 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             const auto* contents = c.turf ? contentsOf(c.key) : nullptr;
             const bool children = w.vis.lists.count(c.key) != 0 || (contents && !contents->empty());
             const bool parentSpecial = (parent & (model::VisContents::turfBit | model::VisContents::imageBit)) != 0;
-            if (!ap.present || !ap.valid || atom.stepX || atom.stepY || !ap.screenLoc.isEmpty() ||
+            // The member's own screen_loc is ignored: the holder places it. The same goes for its overlays and
+            // underlays, see constructTree in shell/entitymap_tree.cpp.
+            if (!ap.present || !ap.valid || atom.stepX || atom.stepY ||
                 !std::isfinite(std::bit_cast<float>(ap.layerBits)) || (children && (ap.keepTogether || ap.keepApart)) ||
                 !ap.matrixValid || (flags & ~0xffu) || ((flags & 0x20) && (path.size() != 1 || children || c.turf))) {
                 complete = false;

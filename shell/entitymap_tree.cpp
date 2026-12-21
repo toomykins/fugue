@@ -118,7 +118,9 @@ EntityMap::Template EntityMap::TemplateBuilder::constructTree(const TemplateRequ
             (!ap.identityFilters && !(source && !localCapture) && (root ? !filterGroup(ap, true) : localCapture)) ||
             (!source && !ap.renderSource.isEmpty()) || (!ap.renderTarget.isEmpty() && root && !localCapture) ||
             (!ap.maptext.isEmpty() && localCapture && !hiddenCapture) ||
-            (!root && !ap.screenLoc.isEmpty() && !localCapture) || ap.imageOverride || !ap.colorValid || ap.blend > 5 ||
+            // Stock ignores an overlay's own screen_loc and draws it on its atom; a vis copy's overlay is no exception.
+            (!root && !ap.screenLoc.isEmpty() && !localCapture && !visTree) ||
+            ap.imageOverride || !ap.colorValid || ap.blend > 5 ||
             (localCapture && ap.blend == 3) || !ap.matrixValid || !StaticAffine::make(ap.matrix, {tile_, tile_})) {
             fail(TraceReason::EffectCombination, id);
             return;
