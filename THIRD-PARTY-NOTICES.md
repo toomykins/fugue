@@ -15,6 +15,14 @@ issue.
 * Author: Sean Barrett. Licence: dual-licensed, your choice of MIT or public domain (Unlicense). The full text of both is at the end of
   `stb_vorbis.c`. Copyright (c) 2017 Sean Barrett.
 
+### dr_mp3
+
+* Files: `audio/third_party/dr_mp3.h` (unmodified, v0.7.5 as of `mackron/dr_libs` commit `7f032b9`, 2026-11-18; no
+  tagged release is newer), compiled in `audio/mp3.cpp`.
+* What: MP3 decoder (David Reid), based on minimp3 by lieff and others (https://github.com/lieff/minimp3, CC0).
+* Licence: dual-licensed, your choice of public domain (Unlicense) or MIT No Attribution. The full text of both is at
+  the end of `dr_mp3.h`; Copyright 2023 David Reid.
+
 ### Bitmap-font advance widths, derived from Wine's fonts
 
 * Owner: the Wine project. Licence: LGPL-2.1-or-later.
