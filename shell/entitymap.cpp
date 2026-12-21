@@ -2457,7 +2457,9 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                 children && ap.keepTogether && !ap.keepApart && !c.turf && !currentJoin && !(flags & 0x40);
             // A VIS_INHERIT_ID member under another takes the name that member took (itself, or what it inherited).
             const bool parentNamed = path.size() > 1 && !names.empty() && names.back();
-            if (!ap.present || !ap.valid || atom.stepX || atom.stepY || !ap.screenLoc.isEmpty() ||
+            // The member's own screen_loc is ignored: the holder places it. The same goes for its overlays and
+            // underlays, see constructTree in shell/entitymap_tree.cpp.
+            if (!ap.present || !ap.valid || atom.stepX || atom.stepY ||
                 !std::isfinite(std::bit_cast<float>(ap.layerBits)) ||
                 (children && (ap.keepApart || (ap.keepTogether && !joins))) || !ap.matrixValid || (flags & ~0xffu) ||
                 ((flags & 0x20) && (c.turf || (path.size() != 1 && !parentNamed)))) {
