@@ -514,6 +514,7 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
         // Runs of ordinary sprites usually share identity color even when their
         // textures differ. Avoid a 20-float tree search for every such item.
         const std::array<float, 64>* params = item.params ? item.params.get() : &noParams;
+        auto addedUniform = colors.end();
         if (lastUniform == UINT32_MAX || lastColor != sprite.color || lastOptions != options || lastEffect != effect ||
             *lastParams != *params) {
             auto [color, inserted] =
@@ -524,6 +525,7 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             lastEffect = effect;
             lastParams = params;
             if (inserted) {
+                addedUniform = color;
                 uniforms.resize(++drawCount * d.stride, 0);
                 std::memcpy(uniforms.data() + lastUniform, sprite.color.data(), 80);
                 std::memcpy(uniforms.data() + lastUniform + 80, options.data(), 16);
@@ -561,7 +563,16 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
                           : sprite.blend >= 0 && sprite.blend <= 4 ? sprite.blend
                                                                    : 0;
         auto* descriptor = offscreen == 2 ? d.byteCapturePass.get() : offscreen ? d.offscreenPass.get() : d.finalPass;
-        if (!d.pipeline(offscreen, blend, descriptor)) return false;
+        if (!d.pipeline(offscreen, blend, descriptor)) {
+            vertices.resize(first);
+            if (addedUniform != colors.end()) {
+                colors.erase(addedUniform);
+                --drawCount;
+                uniforms.resize(size_t(drawCount) * d.stride);
+                lastUniform = UINT32_MAX;
+            }
+            return false;
+        }
         const quint32 emitted = quint32(vertices.size()) - first;  // 6, or three per triangle of a cut turned quad
         if (!draws.empty() && draws.back().bindings == bindings && draws.back().uniform == offset &&
             draws.back().blend == blend && draws.back().vertex + draws.back().count == first)
@@ -570,14 +581,13 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             draws.push_back({bindings, first, offset, blend, emitted});
         return true;
     };
+    // A sprite whose resource cannot be made (a texture over the device limit, no pipeline) is left out; the rest of the
+    // draw order still draws.
     for (int i : plan.schedule) {
         const auto& pass = plan.passes[i];
-        for (const auto& item : pass.items)
-            if (!record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput))
-                return uploaded;
+        for (const auto& item : pass.items) record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput);
     }
-    for (const auto& item : final)
-        if (!record(item, d.finalDraws, false, source)) return uploaded;
+    for (const auto& item : final) record(item, d.finalDraws, false, source);
     // Animation cells disappear from a single plan but return on the next cycle.
     // Keep a bounded idle texture working set instead of uploading every cycle.
     uint64_t idleBytes = 0;
