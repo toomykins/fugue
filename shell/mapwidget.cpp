@@ -73,7 +73,11 @@ int gpuProbeChild(int& argc, char** argv) {
         QRhiVulkanInitParams params;
         params.inst = &instance;
         rhi.reset(QRhi::create(QRhi::Vulkan, &params));
-        const int result = rhi ? 0 : 1;
+        // Hardware Vulkan only: a GPU without a Vulkan driver can still list Mesa's lavapipe, and drawing in software
+        // there would beat the hardware OpenGL candidate after it.
+        const bool lavapipeAsHardware =
+            rhi && qgetenv("FUGUE_GPU_BACKEND") == "vulkan" && drawsInSoftware(rhi->driverInfo());
+        const int result = rhi && !lavapipeAsHardware ? 0 : 1;
         rhi.reset();  // before the instance goes
         return result;
 #else

@@ -138,8 +138,8 @@ inline QByteArray gpuApi() { return gpuApi(qgetenv("FUGUE_GPU_BACKEND").toLower(
 // Linux; and Metal on macOS unless metalWorks is given and says no, then OpenGL (Qt makes the same fallback on its
 // own, but only while its variable is unset). A backend asked for by name is used as given and fails visibly where
 // its API or device does not exist.
-// canDraw, where given, is asked on Linux, with no backend named, which candidate can create a device: hardware OpenGL,
-// then hardware Vulkan, then Mesa's software OpenGL and Vulkan; the first that can wins, and when none can the usual
+// canDraw, where given, is asked on Linux, with no backend named, which candidate can create a device: hardware Vulkan,
+// then hardware OpenGL, then Mesa's software OpenGL and Vulkan; the first that can wins, and when none can the usual
 // one is kept so its failure shows. A software winner is recorded in FUGUE_GPU_FALLBACK for the client to report.
 using GpuProbe = bool (*)(const QByteArray& backend);
 inline QByteArray settleGpuBackend(bool (*metalWorks)() = nullptr, GpuProbe canDraw = nullptr) {
@@ -167,7 +167,7 @@ inline QByteArray settleGpuBackend(bool (*metalWorks)() = nullptr, GpuProbe canD
         qunsetenv("FUGUE_GPU_FALLBACK");
         if (canDraw) {
             bool found = false;
-            for (const char* candidate : {"opengl", "vulkan", "opengl-llvmpipe", "vulkan-lavapipe"})
+            for (const char* candidate : {"vulkan", "opengl", "opengl-llvmpipe", "vulkan-lavapipe"})
                 if (canDraw(candidate)) {
                     backend = candidate;
                     found = true;
@@ -175,7 +175,7 @@ inline QByteArray settleGpuBackend(bool (*metalWorks)() = nullptr, GpuProbe canD
                 }
             if (!found)
                 qWarning("no graphics backend could create a device; keeping opengl");
-            else if (backend != "opengl")
+            else if (backend.contains('-'))
                 qputenv("FUGUE_GPU_FALLBACK", backend);
         }
 #endif

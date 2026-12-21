@@ -1432,6 +1432,7 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
         // copy's own offset like any atom (516.1688, vis-world set a: obj-turf-south, obj-l2-north/south/null).
         std::optional<QPoint> sourceCell;
         uint64_t joinKey = 0;  // the KEEP_TOGETHER holder's instance, in whose surface the copy is composed (+1)
+        bool surface = false;  // a KEEP_TOGETHER member whose own vis_contents are composed in its surface
     };
     // The render targets ordinary atoms produce, found on first use.
     std::optional<std::set<QString>> atomTargets;
@@ -1769,14 +1770,17 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
         const bool localCapture = !rootAppearance.master && !rootAppearance.renderTarget.isEmpty();
         // The map ends at the scene: the view and the tiles a screen object outside it adds, where stock draws the
         // world too, turfs and objects of any plane (516.1689, master-screen-loc-world "8,1|obj|wide").
-        if (shape.bounds.isEmpty() || (!screen && !localCapture && rootAppearance.renderSource.isEmpty() &&
-                                       !shape.bounds.translated(origin).intersects(worldView))) {
+        // A surface with no ink of its own is still placed, for its copies to join; they are culled one by one.
+        const bool bareSurface = vis && vis->surface && shape.bounds.isEmpty() && shape.complete && shape.rootGroup;
+        if (!bareSurface &&
+            (shape.bounds.isEmpty() || (!screen && !localCapture && rootAppearance.renderSource.isEmpty() &&
+                                        !shape.bounds.translated(origin).intersects(worldView)))) {
             if (diagnostic)
                 diagnostic->placement = shape.bounds.isEmpty() ? TraceReason::EmptyBounds : TraceReason::OffView;
             if (stats) ++stats->culled;
             return;
         }
-        if (!screen && g.visibility) {
+        if (!screen && g.visibility && !bareSurface) {
             const uint32_t target = image ? image->target : uint32_t(key);
             const bool atomCategory = kind == MapSprite::Entity || (image && !turfImage);
             auto category = kind == MapSprite::Turf                        ? VisibilityFrame::Turf
@@ -2420,6 +2424,10 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             bool turf, flags;
         };
         std::deque<model::Atom> turfAtoms;  // stable addresses for planned turf copies
+        // The KEEP_TOGETHER surface the member being visited is composed in (+1), and the name each member on the
+        // path took, for a VIS_INHERIT_ID member under it.
+        uint64_t currentJoin = joinKey;
+        std::vector<std::optional<VisHit>> names;
         std::function<void(uint64_t, QPoint, const VisContext&, const Look&)> walk;
         std::function<void(uint64_t, QPoint, const VisContext&, const Look&, const Child&)> visit;
         visit = [&](uint64_t parent, QPoint origin, const VisContext& parentContext, const Look& look, const Child& c) {
@@ -2442,11 +2450,19 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             const auto* contents = c.turf ? contentsOf(c.key) : nullptr;
             const bool children = w.vis.lists.count(c.key) != 0 || (contents && !contents->empty());
             const bool parentSpecial = (parent & (model::VisContents::turfBit | model::VisContents::imageBit)) != 0;
+            // A KEEP_TOGETHER member composes its own vis_contents in its surface, as a KEEP_TOGETHER holder does (vg's
+            // mirrors: a masked holder in the mirror's vis_contents holding the reflected copies). Not yet inside
+            // another surface, nor as an underlay, which is placed before the surface it would join.
+            const bool joins =
+                children && ap.keepTogether && !ap.keepApart && !c.turf && !currentJoin && !(flags & 0x40);
+            // A VIS_INHERIT_ID member under another takes the name that member took (itself, or what it inherited).
+            const bool parentNamed = path.size() > 1 && !names.empty() && names.back();
             // The member's own screen_loc is ignored: the holder places it. The same goes for its overlays and
             // underlays, see constructTree in shell/entitymap_tree.cpp.
             if (!ap.present || !ap.valid || atom.stepX || atom.stepY ||
-                !std::isfinite(std::bit_cast<float>(ap.layerBits)) || (children && (ap.keepTogether || ap.keepApart)) ||
-                !ap.matrixValid || (flags & ~0xffu) || ((flags & 0x20) && (path.size() != 1 || children || c.turf))) {
+                !std::isfinite(std::bit_cast<float>(ap.layerBits)) ||
+                (children && (ap.keepApart || (ap.keepTogether && !joins))) || !ap.matrixValid || (flags & ~0xffu) ||
+                ((flags & 0x20) && (c.turf || (path.size() != 1 && !parentNamed)))) {
                 complete = false;
                 return;
             }
@@ -2502,6 +2518,14 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             hit.targetIdentity = inheritTurf ? (holderRevision != w.tileRevision.end() ? holderRevision->second : 0)
                                  : inheritId ? w.atoms.at(named).renderIdentity
                                              : c.identity;
+            if (inheritId && path.size() > 1) {
+                const auto& from = *names.back();
+                hit.target = from.target;
+                hit.targetIdentity = from.targetIdentity;
+                hit.turf = from.turf;
+                hit.cell = from.cell;
+                hit.turfId = from.turfId;
+            }
             occurrencePath.push_back(c.membership);
             occurrencePath.push_back(c.membership ? c.index : c.key);
             auto& occurrence = occurrences_[occurrencePath];
@@ -2521,7 +2545,8 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             for (auto& p : parents)
                 if (p >= slot) ++p;
             auto& placed = planned[slot].placement;
-            placed.joinKey = joinKey;
+            placed.joinKey = currentJoin;
+            placed.surface = joins;
             placed.underlay = !(flags & 0x40) || nestedUnderlay ? 0 : (holderKey & model::VisContents::turfBit) ? 2 : 1;
             placed.holderOrigin = rootOrigin;
             if (atom.hasPos) placed.sourceCell = QPoint(atom.x, atom.y);
@@ -2558,6 +2583,13 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             if (ap.blend) std::get<4>(nextContext) = ap.blend;
             std::get<5>(nextContext) =
                 ap.resetTransform ? ap.matrix : animation::multiply(std::get<5>(parentContext), ap.matrix);
+            // Copies in a KEEP_TOGETHER member's surface take its colour, alpha, blend and matrix with the surface.
+            if (joins) {
+                std::get<2>(nextContext) = {1, 1, 1, 1};
+                std::get<3>(nextContext) = identityColor;
+                std::get<4>(nextContext) = 0;
+                std::get<5>(nextContext) = {1, 0, 0, 0, 1, 0};
+            }
             const Look nextLook{flags & 4  ? look.dir
                                 : atom.dir ? atom.dir
                                 : ap.dir   ? ap.dir
@@ -2565,6 +2597,9 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                                 flags & 1 ? look.icon : ap.icon, flags & 2 ? look.state : ap.state};
             path.push_back(c.key);
             parents.push_back(slot);
+            names.push_back(c.turf ? std::nullopt : std::optional<VisHit>(hit));
+            const uint64_t outerJoin = currentJoin;
+            if (joins) currentJoin = occurrence.id + 1;
             // What stands on a turf member is drawn beside the turf, not under it: it takes the holder's plane, colour,
             // blend and transform, not the turf's (vg's camera console: a coloured floor must not tint the lighting
             // overlay, crate or mob on it, nor shift their FLOAT_PLANE-relative planes; tests/data/vgcam-world).
@@ -2579,6 +2614,8 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                           {key, 0, uint32_t(i), &found->second, key, found->second.renderIdentity, false, false});
                 }
             if (complete) walk(c.key, at + ap.offset, nextContext, nextLook);
+            currentJoin = outerJoin;
+            names.pop_back();
             path.pop_back();
             parents.pop_back();
             occurrencePath.resize(occurrencePath.size() - 2);

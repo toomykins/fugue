@@ -422,10 +422,24 @@ private slots:
         for (qsizetype i = 0; i < f.sprites.size(); ++i)
             if (f.sprites[i].appearanceGroup)
                 QCOMPARE(plan->bindings[size_t(i)].refused, !f.sprites[i].appearanceGroup->transform.isIdentity());
-        // Unsupported grouped vis holders refuse the forest, not its siblings.
+        // A KEEP_TOGETHER member composes its own vis_contents in its surface: the copy under it joins its group and
+        // occurrence (stock 516.1684, as vg's mirror reflections).
         f.world.vis.replace(43, 2, {{2, 44}}, [&](uint32_t) { return uint64_t(3); });
         f.refresh();
-        QVERIFY(copies().empty());
+        const auto nested = copies();
+        QVERIFY(nested.size() > first.size());
+        int joined = 0;
+        for (const auto& sprite : nested) {
+            if (sprite.visHit->path.size() < 2) continue;
+            const auto parent = std::find_if(nested.begin(), nested.end(), [&](const auto& p) {
+                return p.visHit->path.size() == 1 && p.visHit->path[0] == sprite.visHit->path[0];
+            });
+            QVERIFY(parent != nested.end());
+            QCOMPARE(sprite.appearanceGroup, parent->appearanceGroup);
+            QCOMPARE(sprite.groupOccurrence, parent->groupOccurrence);
+            ++joined;
+        }
+        QVERIFY(joined > 0);
         f.world.vis.erase(43);
         fields = QJsonDocument::fromJson(QByteArray::fromStdString(fieldsJson(f.world.appearances[3]))).object();
         QJsonArray tooMany;
@@ -574,19 +588,28 @@ private slots:
         QCOMPARE(w.vis.pending(), size_t(2));
         record(s, 43, 2);
         QCOMPARE(w.vis.pending(), size_t(0));
-        const auto pinned = w.vis.lists.at(42).members[0].childIdentity;
-        QCOMPARE(pinned, w.atoms.at(43).renderIdentity);
+        const auto bound = w.vis.lists.at(42).members[0].childIdentity;
+        QCOMPARE(bound, w.atoms.at(43).renderIdentity);
+        // A new record in the child's slot is what the id names now: the members follow it.
         record(s, 43, 0);
-        QVERIFY(pinned != w.atoms.at(43).renderIdentity);
+        QVERIFY(bound != w.atoms.at(43).renderIdentity);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, w.atoms.at(43).renderIdentity);
+        QCOMPARE(w.vis.lists.at(42).members[1].childIdentity, w.atoms.at(43).renderIdentity);
+        const auto listIdentity = w.vis.lists.at(42).identity;
         feed(s, 0x8, membership(42, 1, {{2, 43}, {2, 43}}));
-        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, pinned);
+        QCOMPARE(w.vis.lists.at(42).identity, listIdentity);
         feed(s, 0x8, membership(42, 1, {}));
+        // The list names an id whose old record the client still holds; the server's answer that it is gone, and the
+        // new record in that slot, come later (vg's mirror proxies, deleted and recreated). Stock draws the new one.
+        record(s, 44, 2);
         feed(s, 0x8, membership(42, 1, {{2, 44}}));
         Bytes gone;
         putLe32(gone, 44);
         feed(s, 0x6f, gone);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, uint64_t(0));
+        QCOMPARE(w.vis.pending(), size_t(1));
         record(s, 44, 3);
-        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, UINT64_MAX);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, w.atoms.at(44).renderIdentity);
         QCOMPARE(w.vis.pending(), size_t(0));
         w.resync.freed.insert(42);
         record(s, 42, 1);
@@ -910,7 +933,8 @@ private slots:
         image(0x35, 42, {43});
         QCOMPARE(w.vis.lists.at(key).identity, membershipId);
         record(s, 43, 3);
-        QCOMPARE(w.vis.lists.at(key).members[0].childIdentity, pinned);
+        QVERIFY(w.vis.lists.at(key).members[0].childIdentity != pinned);
+        QCOMPARE(w.vis.lists.at(key).members[0].childIdentity, w.atoms.at(43).renderIdentity);
         image(0x35, 44, {43});
         QVERIFY(w.vis.lists.at(key).identity != membershipId);
         Bytes gone;
@@ -997,7 +1021,13 @@ private slots:
         w.atoms[44].renderIdentity = 44;
         bind(w, 43, {{2, 44}});
         setFields(w.appearances[2], R"({"vars":[{"bit":8192,"data":"2000"}]})");
-        QVERIFY(scene.draw(w).isEmpty());  // inherited-ID atoms with vis children are unverified
+        // An inherited-ID member with vis children draws, and a VIS_INHERIT_ID copy under it takes the name it took.
+        const auto chained = scene.draw(w);
+        QCOMPARE(chained.size(), 2);
+        for (const auto& sprite : chained) {
+            QVERIFY(sprite.visHit);
+            QCOMPARE(sprite.visHit->target, uint32_t(42));
+        }
         w.vis.erase(43);
         setFields(w.appearances[2], "{}");
         for (uint32_t id = 44; id < 62; ++id) {

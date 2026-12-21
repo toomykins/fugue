@@ -56,7 +56,7 @@ std::shared_ptr<const Clip> decode(ByteSpan b, std::string* err, bool* unsupport
     if (k == "ogg") return decodeOgg(b, err);
     if (k == "wav") return decodeWav(b, err, unsupported);
     if (k == "mod" || k == "s3m" || k == "xm" || k == "it") return decodeModule(b, k, err, unsupported);
-    // MIDI needs a synth, and there is no MP3 decoder in this client yet.
+    if (k == "midi") return decodeMidi(b, err, unsupported);
     fail(err, unsupported, k.empty() ? "unrecognised container (" + std::to_string(b.size()) + " bytes)" : k, true);
     return nullptr;
 }
