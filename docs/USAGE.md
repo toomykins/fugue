@@ -118,6 +118,9 @@ Fugue plays Standard MIDI Files (formats 0 and 1 with ticks per quarter note) th
 It needs no external MIDI device or soundfont. Programs in the same General MIDI instrument family share a tone,
 so instruments can sound different from DreamSeeker. Format 2 and SMPTE timing are unsupported.
 
+Fugue also plays Ogg Vorbis, WAV, MP3 and, when it was built with libopenmpt, tracker modules (MOD, S3M, XM, IT). The
+format is found from the file's bytes, not its name, so MP3 data in a `.ogg` file plays. MP3 files over 16 MB are refused.
+
 `--audio` or `FUGUE_AUDIO` selects the sink:
 
 * `auto` (default): Core Audio on macOS; the default playback device via waveOut on Windows; on Linux, tries `pw-play`, then `paplay`, then `aplay`

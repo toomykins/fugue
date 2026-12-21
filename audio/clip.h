@@ -3,7 +3,8 @@
 // a WAV file.
 //
 // The decoder is chosen by magic bytes, not filename: a `.ogg` resource may hold another format. Ogg decoding uses
-// stb_vorbis (audio/third_party); tracker modules use libopenmpt and MIDI uses the built-in synth.
+// stb_vorbis and MP3 uses dr_mp3 (both in audio/third_party); tracker modules use libopenmpt and MIDI uses the
+// built-in synth.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -42,13 +43,14 @@ struct Clip {
 std::string sniff(ByteSpan b);
 
 // Decode by magic bytes. nullptr on failure with `err` set. `unsupported` marks a recognised-but-refused container (e.g.
-// MP3, asynchronous MIDI tracks, tracker modules without libopenmpt) or an unrecognised one, as opposed to a corrupt file of a supported
+// asynchronous MIDI tracks, tracker modules without libopenmpt) or an unrecognised one, as opposed to a corrupt file of a supported
 // type. These are counted separately so unplayable sounds are reportable.
 std::shared_ptr<const Clip> decode(ByteSpan b, std::string* err = nullptr, bool* unsupported = nullptr);
 
 std::shared_ptr<const Clip> decodeWav(ByteSpan b, std::string* err, bool* unsupported);
 std::shared_ptr<const Clip> decodeMidi(ByteSpan b, std::string* err, bool* unsupported);
 std::shared_ptr<const Clip> decodeOgg(ByteSpan b, std::string* err);
+std::shared_ptr<const Clip> decodeMp3(ByteSpan b, std::string* err);
 // A tracker module as a streamed Clip. Refused as unsupported when this build has no libopenmpt (FUGUE_OPENMPT,
 // audio/CMakeLists.txt).
 std::shared_ptr<const Clip> decodeModule(ByteSpan b, const std::string& kind, std::string* err, bool* unsupported);

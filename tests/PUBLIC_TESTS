@@ -10,6 +10,8 @@ tests/testenv.h
 tests/dec_008d_00c8_test.cpp
 tests/scriptmacros_test.cpp
 tests/audio_sink_test.cpp
+tests/audio_mp3_test.cpp
+tests/data/mp3/
 tests/platform_test.cpp
 tests/browsing_test.cpp
 tests/choicefetches_test.cpp

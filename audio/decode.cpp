@@ -31,7 +31,11 @@ std::string sniff(ByteSpan b) {
     if (at(b, 0, "RIFF") && at(b, 8, "WAVE")) return "wav";
     if (at(b, 0, "MThd")) return "midi";
     if (at(b, 0, "ID3")) return "mp3";
-    if (b.size() >= 2 && b[0] == 0xff && (b[1] & 0xe0) == 0xe0) return "mp3";
+    // An MPEG audio frame header: 11 sync bits, then a valid version (not 01), layer (not 00), bitrate index (not 1111)
+    // and sample-rate index (not 11). Looser, an AAC ADTS stream (0xff 0xf1) would pass.
+    if (b.size() >= 4 && b[0] == 0xff && (b[1] & 0xe0) == 0xe0 && ((b[1] >> 3) & 3) != 1 && ((b[1] >> 1) & 3) != 0 &&
+        (b[2] >> 4) != 0xf && ((b[2] >> 2) & 3) != 3)
+        return "mp3";
     if (at(b, 0, "fLaC")) return "flac";
     if (at(b, 0, "FORM")) return "aiff";
     if (at(b, 0, "Extended Module: ")) return "xm";
@@ -57,6 +61,7 @@ std::shared_ptr<const Clip> decode(ByteSpan b, std::string* err, bool* unsupport
     if (k == "wav") return decodeWav(b, err, unsupported);
     if (k == "mod" || k == "s3m" || k == "xm" || k == "it") return decodeModule(b, k, err, unsupported);
     if (k == "midi") return decodeMidi(b, err, unsupported);
+    if (k == "mp3") return decodeMp3(b, err);
     fail(err, unsupported, k.empty() ? "unrecognised container (" + std::to_string(b.size()) + " bytes)" : k, true);
     return nullptr;
 }
