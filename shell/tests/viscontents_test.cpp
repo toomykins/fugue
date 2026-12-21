@@ -281,6 +281,8 @@ private slots:
         QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
 
         // The HUD copy of the same member: its overlay is drawn on it wherever the overlay's own screen_loc points.
+        // These checks pass without the change too (the HUD object takes the ordinary path); they only guard against
+        // a regression there. The Vis checks above are what show the fix.
         w.hud[43] = {};
         w.hudOrder = {43};
         w.hudAppid[43] = 2;
@@ -291,6 +293,24 @@ private slots:
         QVERIFY(withoutLoc.size() >= 2);  // the member and its overlay
         QCOMPARE(withLoc, withoutLoc);
         QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);  // and the copy on the holder is unchanged
+    }
+    // A grouped (KEEP_TOGETHER) HUD object is not a vis copy: an overlay with a screen_loc of its own is still refused
+    // there, so the object is not drawn. This is how Fugue behaves today; it was not checked against stock.
+    void groupedHudObjectStillRefusesOverlayScreenLoc() {
+        auto w = world();
+        w.atoms[42].hasPos = false;
+        w.appearances[3] = w.appearances[2];
+        setFields(w.appearances[3], R"({})");
+        w.appearances[3].fields.iconResID = 0;
+        setFields(w.appearances[2], R"({"appearanceFlags":67108864,"overlays":[3],"screenLoc":"1,1"})");
+        w.hud[43] = {};
+        w.hudOrder = {43};
+        w.hudAppid[43] = 2;
+        w.hudIdentity[43] = {2, 100, 23};
+        Scene scene;
+        QVERIFY(ofKind(scene.draw(w), shell::MapSprite::Screen).size() >= 2);  // the object and its overlay
+        setFields(w.appearances[3], R"({"screenLoc":"3,3"})");
+        QCOMPARE(ofKind(scene.draw(w), shell::MapSprite::Screen).size(), 0);
     }
     // A screen object whose vis_contents holds another screen object with a screen_loc of its own: stock draws the
     // member inside the holder, at the holder's place, and also where the member's own screen_loc puts it; taken out of
