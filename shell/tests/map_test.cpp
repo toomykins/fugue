@@ -154,7 +154,9 @@ private slots:
                 qunsetenv("FUGUE_GPU_FALLBACK");
                 return settleGpuBackend(nullptr, probe);
             };
-            QCOMPARE(pick({"opengl", "vulkan"}), QByteArray("opengl"));
+            QCOMPARE(pick({"opengl", "vulkan"}), QByteArray("vulkan"));
+            QVERIFY(!qEnvironmentVariableIsSet("FUGUE_GPU_FALLBACK"));
+            QCOMPARE(pick({"opengl", "opengl-llvmpipe"}), QByteArray("opengl"));
             QVERIFY(!qEnvironmentVariableIsSet("FUGUE_GPU_FALLBACK"));
             QCOMPARE(pick({"vulkan", "opengl-llvmpipe"}), QByteArray("vulkan"));
             QCOMPARE(pick({"opengl-llvmpipe", "vulkan-lavapipe"}), QByteArray("opengl-llvmpipe"));

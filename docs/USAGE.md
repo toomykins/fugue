@@ -89,7 +89,7 @@ A command-line flag, where one exists, wins.
 | Variable | Meaning |
 |---|---|
 | `FUGUE_AUDIO` | audio sink; same as `--audio` |
-| `FUGUE_GPU_BACKEND` | the graphics backend of the whole window: `d3d11`, `d3d11-warp` (software) on Windows; `metal` on macOS; `opengl`, `vulkan` everywhere; `opengl-llvmpipe`, `vulkan-lavapipe` (Mesa's software renderers) on Linux. Default: `vulkan` on Windows or `d3d11` on a machine without Vulkan, `metal` on macOS or `opengl` where Metal is missing, `opengl` on Linux. Qt's `QSG_RHI_BACKEND` is overwritten with its API at start-up. A software backend also draws web pages in software (Chromium's `--disable-gpu`, added to `QTWEBENGINE_CHROMIUM_FLAGS`). On Wayland, Vulkan presents without vsync (Wayland compositors do not tear): KWin otherwise holds Vulkan's vsync presents to about 15-20 frames a second while the screen is captured or streamed (e.g. Sunshine) |
+| `FUGUE_GPU_BACKEND` | the graphics backend of the whole window: `d3d11`, `d3d11-warp` (software) on Windows; `metal` on macOS; `opengl`, `vulkan` everywhere; `opengl-llvmpipe`, `vulkan-lavapipe` (Mesa's software renderers) on Linux. Default: `vulkan` on Windows or `d3d11` on a machine without Vulkan, `metal` on macOS or `opengl` where Metal is missing; on Linux the first of hardware `vulkan`, hardware `opengl`, `opengl-llvmpipe`, `vulkan-lavapipe` that can create a device (the client probes each in a child process at start-up; a software winner is reported on the map). Qt's `QSG_RHI_BACKEND` is overwritten with its API at start-up. A software backend also draws web pages in software (Chromium's `--disable-gpu`, added to `QTWEBENGINE_CHROMIUM_FLAGS`). On Wayland, Vulkan presents without vsync (Wayland compositors do not tear): KWin otherwise holds Vulkan's vsync presents to about 15-20 frames a second while the screen is captured or streamed (e.g. Sunshine) |
 | `FUGUE_APPEARANCE_GC` | `0`: keep every appearance the server ever sent (default: erase the unreferenced ones and ask for them back with c2s 0x000c, as stock does; `model/appgc.h`) |
 | `FUGUE_IDENTITY` | path of the identity file to log in with |
 | `FUGUE_PAGER_CONFIG` | path of `pager.json` |
@@ -113,6 +113,10 @@ out with is not used for that size, so letters never overlap or drift apart. Und
 `~/.var/app/io.github.toomykins.Fugue/.fugue`.
 
 ## Audio
+
+Fugue plays Standard MIDI Files (formats 0 and 1 with ticks per quarter note) through a built-in synthesizer.
+It needs no external MIDI device or soundfont. Programs in the same General MIDI instrument family share a tone,
+so instruments can sound different from DreamSeeker. Format 2 and SMPTE timing are unsupported.
 
 `--audio` or `FUGUE_AUDIO` selects the sink:
 

@@ -11,8 +11,9 @@ struct VisReference {
     uint32_t ref = 0;
     bool operator==(const VisReference&) const = default;
 };
-// Local binding only: unseen slot reuse cannot be detected. A missing child binds
-// once to the first observed record, unless a deletion was observed in between.
+// Local binding only. A member follows the record that currently holds its child's
+// id: stock DreamSeeker resolves members by id, and a server reusing a deleted
+// child's id may send the list before the client learns of the deletion.
 class VisContents {
 public:
     static constexpr size_t maxMembers = 65536, maxPerHolder = 4096;
@@ -38,11 +39,11 @@ public:
         if (found == lists.end()) return;
         for (size_t i = 0; i < found->second.members.size(); ++i) {
             const auto& m = found->second.members[i];
-            if (!movable(m.reference) || m.childIdentity) continue;
-            auto pending = pending_.find(atom(m.reference));
-            if (pending == pending_.end()) continue;
-            pending->second.erase({holder, i});
-            if (pending->second.empty()) pending_.erase(pending);
+            if (!movable(m.reference)) continue;
+            auto bound = members_.find(atom(m.reference));
+            if (bound == members_.end()) continue;
+            bound->second.erase({holder, i});
+            if (bound->second.empty()) members_.erase(bound);
         }
         retained_ -= found->second.members.size();
         lists.erase(found);
@@ -67,31 +68,33 @@ public:
         list.members.reserve(refs.size());
         for (const auto& ref : refs) {
             uint64_t token = movable(ref) ? identity(atom(ref)) : 0;
-            if (movable(ref) && !token) pending_[atom(ref)].insert({holder, list.members.size()});
+            if (movable(ref)) members_[atom(ref)].insert({holder, list.members.size()});
             list.members.push_back({ref, token});
         }
         retained_ += refs.size();
         return true;
     }
+    // A record for child, new or replacing a torn-down one: every member naming it binds to it.
     void observed(uint32_t child, uint64_t identity) {
-        auto pending = pending_.find(child);
-        if (pending == pending_.end()) return;
-        for (const auto& [holder, index] : pending->second) lists.at(holder).members[index].childIdentity = identity;
-        pending_.erase(pending);
+        auto bound = members_.find(child);
+        if (bound == members_.end()) return;
+        for (const auto& [holder, index] : bound->second) lists.at(holder).members[index].childIdentity = identity;
     }
+    // The child's record is gone: its members wait, undrawn, for the next record of that id.
     void deleted(uint32_t child) {
         erase(child);
-        observed(child, UINT64_MAX);
+        observed(child, 0);
     }
     size_t retained() const { return retained_; }
     size_t pending() const {
         size_t n = 0;
-        for (const auto& [id, refs] : pending_) n += refs.size();
+        for (const auto& [id, refs] : members_)
+            for (const auto& [holder, index] : refs) n += !lists.at(holder).members[index].childIdentity;
         return n;
     }
 
 private:
-    std::map<uint32_t, std::set<std::pair<uint64_t, size_t>>> pending_;
+    std::map<uint32_t, std::set<std::pair<uint64_t, size_t>>> members_;  // child => every member naming it
     size_t retained_ = 0;
     uint64_t next_ = 0;
 };

@@ -270,6 +270,7 @@ EntityMap::Template EntityMap::TemplateBuilder::constructTree(const TemplateRequ
             capture->layer = layer;
             capture->matrix = matrix;
             capture->nearest = ap.pixelScale;
+            if (root && ap.keepTogether && !(image && !image->isNull())) capture->maskBox = QRect(top, iconSize);
             const auto affine = StaticAffine::make(matrix, iconSize);
             if (!affine) {
                 fail(TraceReason::InvalidTransform, id);

@@ -31,10 +31,13 @@ struct AppearanceGroup {
     // maptext shares a surface with its icon. The icon counts whole in it, not by its ink.
     bool filterOnly = false;
     bool nearest = false;  // PIXEL_SCALE: the matrix samples the surface unsmoothed
+    // Where an alpha mask is centred, from the group's origin, when that is not the surface: the tile of an owner with
+    // no icon. Its copies may lie anywhere, the mask stays on that tile (stock 516.1684, vg's mirror reflections).
+    QRect maskBox;
     bool operator==(const AppearanceGroup& other) const {
         return tint == other.tint && color == other.color && blend == other.blend && layer == other.layer &&
                transform == other.transform && matrix == other.matrix && filterOnly == other.filterOnly &&
-               nearest == other.nearest &&
+               nearest == other.nearest && maskBox == other.maskBox &&
                (effects == other.effects || (effects && other.effects && *effects == *other.effects)) &&
                (parent == other.parent || (parent && other.parent && *parent == *other.parent));
     }

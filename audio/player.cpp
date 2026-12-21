@@ -169,8 +169,7 @@ Player::Stats Player::stats() const {
     return s;
 }
 
-// Decoded-clip cache. Caller holds cacheMu_. Both refusal kinds are negative-cached: retrying a MIDI every play would burn
-// CPU forever, and the counters are what make the gap reportable.
+// Caller holds cacheMu_. Cache failed decodes too, so a repeated play does not retry the same file.
 std::shared_ptr<const Clip> Player::clipFor(uint32_t id, const Bytes& b, const std::string& name, bool& refused) {
     refused = false;
     if (auto it = clips_.find(id); it != clips_.end()) {
