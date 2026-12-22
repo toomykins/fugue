@@ -1,5 +1,6 @@
 #include <QFile>
 #include <QtTest>
+#include <algorithm>
 #include <cmath>
 #include "tests/testmain.h"
 #include "audio/clip.h"
@@ -37,6 +38,19 @@ float peak(const std::vector<float>& v, int channel) {
     float p = 0;
     for (size_t i = 1000; i * 2 + 1 < v.size() - 2000; i++) p = std::max(p, std::abs(v[i * 2 + channel]));
     return p;
+}
+// Reads a stream to its end, one 1000-frame block at a time: the frames it gave, or -1 if it had not ended after maxBlocks.
+long framesUntilItEnds(const Clip& clip, int maxBlocks) {
+    auto s = clip.open(false);
+    if (!s) return -1;
+    std::vector<float> buf(2 * 1000);
+    long frames = 0;
+    for (int i = 0; i < maxBlocks; i++) {
+        const size_t n = s->read(44100, 1000, buf.data());
+        frames += long(n);
+        if (n < 1000) return frames;
+    }
+    return -1;
 }
 }  // namespace
 
@@ -132,21 +146,29 @@ private slots:
                      qPrintable(QString("freq %1: pcm %2 frames, stream %3").arg(freq).arg(out[0].size() / 2).arg(out[1].size() / 2)));
         }
     }
-    void aDamagedLongMp3EndsInsteadOfHanging() {
+    // A voice over damaged data ends, with no more frames than the intact file gives, instead of looping or running on.
+    void aDamagedLongMp3EndsWithinTheLengthOfTheIntactOne() {
         setStreamThresholdForTests(20000);
         const Bytes tone = readData("mp3/tone.mp3");
-        Bytes damaged;
-        for (int i = 0; i < 10; i++) damaged.insert(damaged.end(), tone.begin(), tone.end());
-        for (size_t i = 3000; i < damaged.size(); i += 2500) damaged[i] ^= 0xff;
-        auto c = decode(span(damaged));
-        if (!c || !c->streamed()) return;  // refused outright is also fine
-        auto s = c->open(true);
-        if (!s) return;
-        std::vector<float> buf(2 * 1000);
-        for (int i = 0; i < 2000; i++)
-            if (s->read(48000, 1000, buf.data()) == 0) return;
-    }
-};
+        Bytes intact;
+        for (int i = 0; i < 10; i++) intact.insert(intact.end(), tone.begin(), tone.end());
+        auto good = decode(span(intact));
+        QVERIFY(good && good->streamed());
+        const long whole = framesUntilItEnds(*good, 2000);
+        QVERIFY2(whole > 200000, qPrintable(QString::number(whole)));
+
+        Bytes flipped = intact;
+        for (size_t i = 3000; i < flipped.size(); i += 2500) flipped[i] ^= 0xff;
+        Bytes blanked = intact;
+        std::fill(blanked.begin() + long(blanked.size() / 2), blanked.end(), uint8_t(0));
+        for (const Bytes* damaged : {&flipped, &blanked}) {
+            auto c = decode(span(*damaged));
+            QVERIFY2(c && c->streamed(), "the first frames are intact, so the clip opens");
+            const long frames = framesUntilItEnds(*c, 2000);
+            QVERIFY2(frames >= 0, "the stream never ended");
+            QVERIFY2(frames > 0 && frames <= whole, qPrintable(QString("%1 frames, intact %2").arg(frames).arg(whole)));
+        }
+    }};
 
 FUGUE_TEST_GUILESS_MAIN(AudioStreamTest)
 #include "audio_stream_test.moc"
