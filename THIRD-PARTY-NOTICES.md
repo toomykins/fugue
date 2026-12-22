@@ -102,6 +102,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 * libopenmpt (optional, `FUGUE_OPENMPT`), OpenMPT developers: BSD-3-Clause, Copyright (c) 2004-2024 OpenMPT Project
   Developers and Contributors, and 1997-2003 Olivier Lapicque. Linked when found; built from the pinned release tarball and bundled
   in the Flatpak (`packaging/flatpak/io.github.toomykins.Fugue.yml`).
+* SDL3 (optional, `FUGUE_GAMEPAD`), Sam Lantinga and the SDL contributors: zlib licence. Only its gamepad subsystem is
+  used. Linked when found; a vcpkg build of it also carries bundled MIT, Apache-2.0 and BSD-3-Clause components.
 
 ## Other files worth knowing about
 

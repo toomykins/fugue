@@ -8,6 +8,7 @@ For Linux and macOS: a C++20 compiler (g++ 12 or newer, or a recent Xcode/Apple 
 * zlib and libjpeg (libjpeg-turbo recommended)
 * optional: libopenmpt, which plays tracker modules (MOD/S3M/XM/IT). Without it such music is refused with a line in
   `audio.log`.
+* optional: SDL3, which gives the client gamepad input. Without it the client builds and runs without gamepad support.
 
 | Distribution | Install |
 |---|---|
@@ -173,6 +174,7 @@ out, and on Linux/macOS the client disables core dumps (and refuses ptrace on Li
 | Option | Meaning |
 |---|---|
 | `-DFUGUE_OPENMPT=AUTO\|ON\|OFF` | tracker-module playback via libopenmpt. `AUTO` (default) uses it when found; `ON` makes it required. A libopenmpt in a private prefix is found with `-DCMAKE_PREFIX_PATH=<prefix>`. |
+| `-DFUGUE_GAMEPAD=AUTO\|ON\|OFF` | gamepad input via SDL3 (`find_package(SDL3 CONFIG)`). `AUTO` (default) uses it when found; `ON` makes it required. An SDL3 in a private prefix is found with `-DCMAKE_PREFIX_PATH=<prefix>`. |
 | `-DFUGUE_RELEASE=ON` | the release build described above |
 | `-DFUGUE_HEADLESS_ONLY=ON` | only the Qt-light modules, tools and tests; no window binary and no WebEngine |
 

@@ -1,13 +1,16 @@
 // Shell input wiring: key bindings, command routing and macro dialogs (offscreen QPA).
 #include <QApplication>
 #include <QCursor>
+#include <QDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QtTest>
 #include "tests/testmain.h"
 #include "shell/browserpane.h"
 #include "shell/focusfilter.h"
+#include "shell/gamepadwindow.h"
 #include "shell/inputrouter.h"
 #include <QTemporaryDir>
 #include "shell/macrodialog.h"
@@ -484,6 +487,68 @@ private slots:
         QVERIFY(mac.at(1).at(2).toBool());
         QCoreApplication::sendEvent(qApp, &deact);  // nothing held any more
         QCOMPARE(mac.count(), 2);
+    }
+    // A modal dialog owns the input, so the pad does nothing there. A popup menu owns it too, but the pad cannot click
+    // away from it: B and START close it, and the rest is swallowed. A key already held still ends.
+    void padIgnoresAModalDialogAndClosesAPopup() {
+        WindowGamepadTarget pad(filt, win);
+        QSignalSpy mac(filt, &FocusFilter::macroFired);
+        const auto releaseKeys = qScopeGuard([&] { filt->releaseHeld("test end"); });  // a failure must not leak a held key
+        win->map()->setFocus();
+        QVERIFY(QTest::qWaitFor([&] { return qApp->focusWidget() == win->map(); }));
+        pad.directionKey(Qt::Key_Left, true);
+        pad.directionKey(Qt::Key_Left, false);
+        QCOMPARE(mac.count(), 2);  // nothing open: the pad moves
+        QDialog dialog(win);
+        dialog.setModal(true);
+        dialog.show();
+        QVERIFY(QTest::qWaitFor([&] { return QApplication::activeModalWidget() == &dialog; }));
+        pad.directionKey(Qt::Key_Left, true);
+        pad.clickMap(Qt::RightButton);
+        pad.toggleClientMenu();
+        QCOMPARE(mac.count(), 2);
+        QVERIFY(dialog.isVisible());
+        dialog.close();
+        QVERIFY(QTest::qWaitFor([&] { return !QApplication::activeModalWidget(); }));
+        pad.directionKey(Qt::Key_Left, true);
+        QCOMPARE(mac.count(), 3);
+        QMenu menu(win);
+        menu.addAction("poke");
+        menu.popup(win->mapToGlobal(QPoint(80, 80)));
+        QVERIFY(QTest::qWaitFor([&] { return QApplication::activePopupWidget() == &menu; }));
+        pad.directionKey(Qt::Key_Up, true);
+        pad.clickMap(Qt::LeftButton);
+        pad.zoomMap(1);
+        QCOMPARE(mac.count(), 3);
+        QVERIFY(QApplication::activePopupWidget() == &menu);  // swallowed, not closed
+        pad.directionKey(Qt::Key_Left, false);  // the key held before the popup ends
+        QCOMPARE(mac.count(), 4);
+        pad.clickMap(Qt::RightButton);
+        QVERIFY(QTest::qWaitFor([&] { return !QApplication::activePopupWidget(); }));
+        menu.popup(win->mapToGlobal(QPoint(80, 80)));
+        QVERIFY(QTest::qWaitFor([&] { return QApplication::activePopupWidget() == &menu; }));
+        pad.toggleClientMenu();
+        QVERIFY(QTest::qWaitFor([&] { return !QApplication::activePopupWidget(); }));
+    }
+    // A gamepad's directions are held keys routed in the map zone, so the movement macros run with the command bar focused.
+    void virtualKeyRunsTheMovementMacroFromTheCommandBar() {
+        QSignalSpy mac(filt, &FocusFilter::macroFired);
+        auto* in = win->findChild<QLineEdit*>();
+        in->setFocus();
+        QVERIFY(QTest::qWaitFor([&] { return qApp->focusWidget() == in; }));
+        KeySeen seen;
+        in->installEventFilter(&seen);
+        QVERIFY(filt->virtualKeyPress(Qt::Key_Left));
+        QVERIFY(filt->virtualKeyPress(Qt::Key_Left));  // already held
+        QCOMPARE(mac.count(), 1);
+        QCOMPARE(mac.at(0).at(1).toString(), QString("MoveKey 8 1"));
+        QVERIFY(filt->virtualKeyRelease(Qt::Key_Left));
+        QVERIFY(!filt->virtualKeyRelease(Qt::Key_Left));
+        QCOMPARE(mac.count(), 2);
+        QCOMPARE(mac.at(1).at(1).toString(), QString("MoveKey 8 0"));
+        QVERIFY(mac.at(1).at(2).toBool());
+        QVERIFY(seen.keys.isEmpty());  // the editor saw no key
+        in->removeEventFilter(&seen);
     }
 
     void routing_data() {
