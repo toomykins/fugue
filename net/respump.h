@@ -155,6 +155,7 @@ private:
     std::vector<uint32_t> list_;  // ordinal -> id
     std::unordered_set<uint32_t> known_;
     std::deque<Decl> declQ_;
+    std::unordered_set<uint32_t> declared_;  // ids declared (queued or sent) and not stored yet
     void requeueFront(const std::vector<Decl>& decls);
     std::deque<Batch> out_;  // sent ResourceDeclare frames not yet settled, oldest first (DD answers in this order)
     uint64_t seq_ = 0;
