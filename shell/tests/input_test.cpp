@@ -1,10 +1,11 @@
 // Shell input wiring: key bindings, command routing and macro dialogs (offscreen QPA).
 #include <QApplication>
 #include <QCursor>
+#include <QDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QScopeGuard>
 #include <QSignalSpy>
-#include <QDialog>
 #include <QtTest>
 #include "tests/testmain.h"
 #include "shell/browserpane.h"
@@ -492,6 +493,7 @@ private slots:
     void padIgnoresAModalDialogAndClosesAPopup() {
         WindowGamepadTarget pad(filt, win);
         QSignalSpy mac(filt, &FocusFilter::macroFired);
+        const auto releaseKeys = qScopeGuard([&] { filt->releaseHeld("test end"); });  // a failure must not leak a held key
         win->map()->setFocus();
         QVERIFY(QTest::qWaitFor([&] { return qApp->focusWidget() == win->map(); }));
         pad.directionKey(Qt::Key_Left, true);
