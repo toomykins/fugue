@@ -113,7 +113,6 @@ private:
     // the lifecycle: a copy left over from an earlier one (the file was stored and evicted, then declared again) is
     // skipped by pump() and requeueUnstored() instead of being sent or queued a second time.
     struct DeclState {
-        uint32_t ordinal = 0;
         int attempts = 0;
         bool queued = false;
         bool gaveUp = false;
@@ -156,9 +155,9 @@ private:
     void declare(uint32_t ordinal, uint32_t id);
     bool storeBundle(ByteSpan gz, const Offer& of, std::map<uint64_t, int>& hits);
     void settle(const Offer& of, uint64_t matched, size_t payloadBytes);
-    // Declare the still-unstored ids of an abandoned or failed batch again. Bounded: past kMaxDeclareAttempts an id is
-    // given up for the session.
-    void requeueUnstored(const std::vector<Decl>& decls, bool front);
+    // Declare the still-unstored ids of an abandoned or failed batch again, ahead of the background queue. Bounded: after
+    // kMaxDeclareAttempts declarations an id is given up until the next ResourceList names it again.
+    void requeueUnstored(const std::vector<Decl>& decls);
     uint64_t retryDelayMs(int attempts) const;
     size_t openBatches(bool urgent) const;
     uint64_t nowMs() const;
@@ -185,6 +184,7 @@ private:
     std::vector<uint32_t> repushed_;
     uint64_t repushCount_ = 0;
     uint64_t declGen_ = 0;  // last DeclState::gen handed out
+    uint64_t lastWireMs_ = 0;  // when the last Resource offer or data frame arrived
     int unverifiedLogged_ = 0;
 };
 
