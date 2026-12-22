@@ -24,6 +24,7 @@ public:
 };
 
 class GamepadRouter : public QObject {
+    Q_OBJECT
 public:
     enum class Button { A, B, X, Y, Start, Select };
 

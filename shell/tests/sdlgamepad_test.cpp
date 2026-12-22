@@ -45,8 +45,9 @@ class SdlGamepadTest : public QObject {
 private slots:
     void init() {
         // Only the virtual pad: a controller plugged into the test machine must not become the active one.
-        for (const char* hint : {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_WGI,
-                                 SDL_HINT_XINPUT_ENABLED})
+        for (const char* hint :
+             {SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_WGI, SDL_HINT_XINPUT_ENABLED,
+              SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_JOYSTICK_IOKIT, SDL_HINT_JOYSTICK_MFI})
             SDL_SetHint(hint, "0");
         router = new GamepadRouter(&target);
         router->setActive(true);
@@ -123,6 +124,13 @@ private slots:
         pad->button(SDL_GAMEPAD_BUTTON_SOUTH, true);
         backend->poll();
         QCOMPARE(target.take(), QStringList({"left click"}));
+    }
+    void pollsFastOnlyWhileAPadIsAttached() {
+        QCOMPARE(backend->pollInterval(), 16);
+        SDL_CloseJoystick(std::exchange(pad->joystick, nullptr));
+        SDL_DetachVirtualJoystick(std::exchange(pad->id, 0));
+        backend->poll();
+        QCOMPARE(backend->pollInterval(), 250);
     }
     void unpluggingReleasesWhatWasHeld() {
         pad->axis(SDL_GAMEPAD_AXIS_LEFTX, -1.0);

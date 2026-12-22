@@ -1,5 +1,6 @@
 #include "shell/sdlgamepad.h"
 #include <SDL3/SDL.h>
+#include <QGuiApplication>
 #include <algorithm>
 #include <cstdio>
 #include <utility>
@@ -26,16 +27,31 @@ bool faceButton(Uint8 sdl, Button& out) {
     }
 }
 
-bool isDpad(Uint8 sdl) {
-    return sdl == SDL_GAMEPAD_BUTTON_DPAD_UP || sdl == SDL_GAMEPAD_BUTTON_DPAD_DOWN ||
-           sdl == SDL_GAMEPAD_BUTTON_DPAD_LEFT || sdl == SDL_GAMEPAD_BUTTON_DPAD_RIGHT;
+int dpadBit(Uint8 sdl) {
+    switch (sdl) {
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: return gamepad::Up;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return gamepad::Down;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return gamepad::Left;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return gamepad::Right;
+        default: return 0;
+    }
 }
+
+constexpr int kFastMs = 16;
+constexpr int kIdleMs = 250;
 
 }  // namespace
 
 SdlGamepad::SdlGamepad(GamepadRouter* router, QObject* parent) : QObject(parent), router_(router) {
-    timer_.setInterval(16);
+    timer_.setInterval(kIdleMs);
     connect(&timer_, &QTimer::timeout, this, &SdlGamepad::poll);
+    if (auto* app = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        active_ = app->applicationState() == Qt::ApplicationActive;
+        connect(app, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
+            active_ = s == Qt::ApplicationActive;
+            setPollRate();
+        });
+    }
 }
 
 SdlGamepad::~SdlGamepad() {
@@ -48,6 +64,8 @@ bool SdlGamepad::start() {
     if (started_) return true;
     // Without it SDL drops a pad's events while none of its own windows has the focus, which is always.
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    // SDL would take over SIGINT and SIGTERM, which the client handles itself.
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         std::fprintf(stderr, "[gamepad] SDL: %s\n", SDL_GetError());
         return false;
@@ -63,31 +81,33 @@ bool SdlGamepad::start() {
     return true;
 }
 
+void SdlGamepad::setPollRate() {
+    const int ms = !pads_.isEmpty() && active_ ? kFastMs : kIdleMs;
+    if (timer_.interval() != ms) timer_.setInterval(ms);
+}
+
 void SdlGamepad::addPad(quint32 id) {
     if (pads_.contains(id)) return;
     SDL_Gamepad* pad = SDL_OpenGamepad(id);
     if (!pad) return;
     pads_.insert(id, pad);
+    int bits = 0;
+    for (SDL_GamepadButton b : {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT,
+                                SDL_GAMEPAD_BUTTON_DPAD_RIGHT})
+        if (SDL_GetGamepadButton(pad, b)) bits |= dpadBit(b);
+    dpad_.insert(id, bits);
     router_->onConnected(int(id));
-    dpadChanged(id);
+    router_->onDpad(int(id), bits);
+    setPollRate();
 }
 
 void SdlGamepad::removePad(quint32 id) {
     SDL_Gamepad* pad = pads_.take(id);
     if (!pad) return;
+    dpad_.remove(id);
     router_->onDisconnected(int(id));
     SDL_CloseGamepad(pad);
-}
-
-void SdlGamepad::dpadChanged(quint32 id) {
-    SDL_Gamepad* pad = pads_.value(id);
-    if (!pad) return;
-    int bits = 0;
-    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP)) bits |= gamepad::Up;
-    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN)) bits |= gamepad::Down;
-    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT)) bits |= gamepad::Left;
-    if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT)) bits |= gamepad::Right;
-    router_->onDpad(int(id), bits);
+    setPollRate();
 }
 
 void SdlGamepad::poll() {
@@ -98,11 +118,16 @@ void SdlGamepad::poll() {
             case SDL_EVENT_GAMEPAD_REMOVED: removePad(e.gdevice.which); break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                const quint32 id = e.gbutton.which;
                 Button button;
-                if (isDpad(e.gbutton.button))
-                    dpadChanged(e.gbutton.which);
-                else if (faceButton(e.gbutton.button, button))
-                    router_->onButton(int(e.gbutton.which), button, e.gbutton.down);
+                // The event's own state, not the pad's now: a tap that is over by the time of the tick still counts.
+                if (const int bit = dpadBit(e.gbutton.button); bit && pads_.contains(id)) {
+                    int& bits = dpad_[id];
+                    bits = e.gbutton.down ? bits | bit : bits & ~bit;
+                    router_->onDpad(int(id), bits);
+                } else if (faceButton(e.gbutton.button, button)) {
+                    router_->onButton(int(id), button, e.gbutton.down);
+                }
                 break;
             }
             default: break;
