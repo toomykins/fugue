@@ -581,11 +581,11 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             draws.push_back({bindings, first, offset, blend, emitted});
         return true;
     };
-    // A sprite whose resource cannot be made (a texture over the device limit, no pipeline) is left out; the rest of the
-    // draw order still draws.
+    // A sprite whose resource cannot be made is left out; ending here would drop every sprite after it.
     for (int i : plan.schedule) {
         const auto& pass = plan.passes[i];
-        for (const auto& item : pass.items) record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput);
+        for (const auto& item : pass.items)
+            record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput);
     }
     for (const auto& item : final) record(item, d.finalDraws, false, source);
     // Animation cells disappear from a single plan but return on the next cycle.

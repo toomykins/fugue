@@ -125,6 +125,10 @@ private slots:
         const QRect source(0, 0, 32, 16);
         QVERIFY2(gpu.initialize(source.size()), "Required GPU backend could not be initialized");
         const int limit = gpu.rhi->resourceLimit(QRhi::TextureSizeMax);
+        QRhiTexture* oversized = gpu.rhi->newTexture(QRhiTexture::RGBA8, QSize(limit + 1, 1));
+        const bool refused = !oversized->create();
+        delete oversized;
+        if (!refused) QSKIP("this backend does not fail texture creation over the size limit");
         auto patch = [](QColor color, int x, float layer) {
             MapSprite s = test::ink(0);
             s.image = QImage(8, 8, QImage::Format_RGBA8888);
@@ -136,7 +140,7 @@ private slots:
         MapSprites scene;
         scene.push_back(patch(Qt::red, 0, 1));
         MapSprite wide = patch(Qt::blue, 8, 2);
-        wide.image = QImage(limit + 1, 1, QImage::Format_RGBA8888);  // no texture of this width exists on the device
+        wide.image = QImage(limit + 1, 1, QImage::Format_RGBA8888);  // creating a texture this wide fails where the backend checks the limit
         wide.image.fill(Qt::blue);
         wide.size = QSize(8, 8);
         scene.push_back(wide);
