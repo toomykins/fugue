@@ -242,8 +242,9 @@ bool EntityMap::AnimationSampler::sample(const model::Atom::Chain& chain, uint32
             // at their tweened parameters, then turned by the tweened matrix, as a settled master with those values is
             // (stock 516.1689, tests/data/master-transform-world ax-*). Endpoints must not silently introduce
             // placement/group/ownership transitions.
-            valid &= ap.master && ap.colorValid && ap.color == liveMaster.color && (ap.visFlags & ~0x10u) == 0 && ap.planeEffects &&
-                     ap.planeEffects->supported && ap.renderSource.isEmpty() && ap.renderTarget.isEmpty() &&
+            valid &= ap.master && ap.colorValid && ap.color == liveMaster.color && (ap.visFlags & ~0x10u) == 0 &&
+                     ap.planeEffects && ap.planeEffects->supported && ap.renderSource.isEmpty() &&
+                     ap.renderTarget.isEmpty() &&
                      ap.screenLoc == liveMaster.screenLoc && ap.hasPlane == liveMaster.hasPlane &&
                      ap.plane == liveMaster.plane && ap.offset == liveMaster.offset &&
                      ap.layerBits == liveMaster.layerBits && ap.blend == liveMaster.blend &&

@@ -1048,9 +1048,9 @@ private slots:
         w.hudAppid.clear();
         QCOMPARE(draw().size(), 1);
     }
-    // /tg/ (NSV13) sets vis_flags = VIS_INHERIT_PLANE (0x10, wire var 0x2000) on every atom, plane masters included. It
-    // means nothing on a master, so it must not refuse one: with it, the game plane's master (it has a filter) fell out
-    // of master-tree admission and its whole plane, walls and objects, was dropped. Other vis_flags still refuse it.
+    // /tg/-derived games set vis_flags = VIS_INHERIT_PLANE (0x10, wire var 0x2000) on every atom, plane masters
+    // included. It means nothing on a master, so it must not refuse one, with or without a filter. Any other bit still
+    // does, alone or combined with 0x10.
     void masterWithInheritPlaneVisFlagIsNotRefused() {
         auto w = world();
         shell::TurfMap terrain;
@@ -1061,23 +1061,61 @@ private slots:
         auto draw = [&] { return scene.prepare(w, terrain.prepare(w, {}, 0, false), reader(), 0, nullptr, true); };
         const std::string blur = R"("filters":[{"type":1,"flags":1,"paramMask":1,"params":{"bstr":"0000803f"}}])";
         auto master = [&](const char* vis, bool filtered) {
-            setFields(w.appearances[10], std::string(R"({"appearanceFlags":268435456,"screenLoc":"1,1","hasPlane":true,"plane":0,)") +
-                                             R"("vars":[{"bit":8192,"data":")" + vis + R"("}])" + (filtered ? "," + blur : "") + "}");
+            setFields(w.appearances[10],
+                      std::string(R"({"appearanceFlags":268435456,"screenLoc":"1,1","hasPlane":true,"plane":0,)") +
+                          R"("vars":[{"bit":8192,"data":")" + vis + R"("}])" + (filtered ? "," + blur : "") + "}");
             const auto sprites = draw();
             const auto found = std::find_if(sprites.begin(), sprites.end(),
                                             [](const auto& s) { return s.kind == shell::MapSprite::Master; });
             return found == sprites.end() ? shell::MapSprite() : *found;
         };
         for (bool filtered : {false, true}) {
+            const char* context = filtered ? "filtered" : "unfiltered";
             const auto inherit = master("1000", filtered);
-            QVERIFY(inherit.planeEffects);
-            QVERIFY(inherit.planeEffects->supported);
+            QVERIFY2(inherit.planeEffects, context);
+            QVERIFY2(inherit.planeEffects->supported, context);
             QCOMPARE(inherit.planeEffects->filters.size(), filtered ? size_t(1) : size_t(0));
             QCOMPARE(inherit.planeEffects->ignoredFilters, size_t(0));
-            const auto other = master("2000", filtered);  // VIS_INHERIT_ID, refused as before
-            QVERIFY(other.planeEffects);
-            QVERIFY(!other.planeEffects->supported);
+            for (const char* refused : {"2000", "3000"}) {  // 0x20 (VIS_INHERIT_ID) alone, and with 0x10
+                const auto other = master(refused, filtered);
+                QVERIFY(other.planeEffects);
+                QVERIFY(!other.planeEffects->supported);
+            }
         }
+    }
+    // The endpoints of an animating master are checked on their own: 0x10 on them must not stop the filter and matrix
+    // from tweening, while another bit, alone or with 0x10, does.
+    void animatedMasterWithInheritPlaneVisFlagStillTweens() {
+        auto w = world();
+        shell::TurfMap terrain;
+        shell::EntityMap scene;
+        w.hudOrder = {100};
+        w.hudIdentity[100] = {2, 7, 11};
+        auto master = [](const char* vis, const char* size) {
+            return affinefixture::fields(
+                {1, 0, 0, 0, 1, 0}, std::string(R"(,"appearanceFlags":268435456,"hasPlane":true,"plane":1,)") +
+                                        R"("screenLoc":"1,1","vars":[{"bit":8192,"data":")" + vis +
+                                        R"("}],"filters":[{"type":2,"paramMask":35,"flags":1,"params":")" + size +
+                                        R"(00ff00ff0000"}])");
+        };
+        const auto map = terrain.prepare(w, {}, 0, false);
+        auto outlineAt1500 = [&](const char* vis) {
+            setFields(w.appearances[10], master(vis, "0000803f"));  // outline 1
+            setFields(w.appearances[11], master(vis, "00008040"));  // outline 4
+            auto& atom = w.atoms[100];
+            w.hudAppid[100] = atom.appid = 11;
+            atom.chain = {1000, 100, {{10, 11, std::bit_cast<uint32_t>(10.f), 0, 0, 1, 1000}}};
+            const auto sprites = scene.prepare(w, map, reader(), 1500, nullptr, true);
+            const auto it = std::find_if(sprites.begin(), sprites.end(),
+                                         [](const auto& s) { return s.kind == shell::MapSprite::Master; });
+            return it != sprites.end() && it->planeEffects && it->planeEffects->supported &&
+                           it->planeEffects->filters.size() == 1
+                       ? it->planeEffects->filters[0].size
+                       : -1.;
+        };
+        QVERIFY(std::abs(outlineAt1500("1000") - 2.5) < 1e-6);
+        QVERIFY(std::abs(outlineAt1500("2000") - 2.5) >= 1e-6);
+        QVERIFY(std::abs(outlineAt1500("3000") - 2.5) >= 1e-6);
     }
     // A plane master whose screen_loc is null or "" does nothing in stock 516.1689: its plane draws as if it were
     // absent, whatever filter, alpha, KEEP_TOGETHER, overlay or render target it has. At 1,1 the same master acts
