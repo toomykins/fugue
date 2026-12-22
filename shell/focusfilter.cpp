@@ -232,6 +232,36 @@ static std::string releaseSpecFor(const QKeyEvent* k, Qt::KeyboardModifiers pres
            ((pressMods & Qt::ShiftModifier) ? "SHIFT+" : "") + ((pressMods & Qt::AltModifier) ? "ALT+" : "") + key;
 }
 
+bool FocusFilter::virtualKeyPress(int qtKey, Qt::KeyboardModifiers mods) {
+    if (qtKey == Qt::Key_Shift || qtKey == Qt::Key_Control || qtKey == Qt::Key_Alt) return false;
+    if (pressMods_.contains(qtKey)) return true;  // already held
+    QKeyEvent synth(QEvent::KeyPress, qtKey, mods);
+    std::string spec = macroSpecFor(&synth, true);
+    if (spec.empty() || spec.back() == '+') return false;
+    modsNow_ = mods;
+    pressMods_[qtKey] = Held{mods, Zone::Map, nowMs()};
+    const bool routed = route(Zone::Map, qtKey, mods, Ev::Press, spec);
+    // A key bound both ways (a press binding and a +REP binding) leaves awaitRepeat set for the keyboard's first
+    // auto-repeat. A virtual key never receives one, so arm the same client repeat clock now (as that auto-repeat
+    // would): the first REP still comes from repeatTick after the normal 1.75-tick delay.
+    if (auto h = pressMods_.find(qtKey); h != pressMods_.end() && h->awaitRepeat) {
+        h->awaitRepeat = false;
+        h->downMs = nowMs();
+        startRepeat(qtKey);
+    }
+    return routed;
+}
+
+bool FocusFilter::virtualKeyRelease(int qtKey, Qt::KeyboardModifiers mods) {
+    auto it = pressMods_.find(qtKey);
+    if (it == pressMods_.end()) return false;
+    const Held h = it.value();
+    pressMods_.erase(it);
+    modsNow_ = mods;
+    QKeyEvent synth(QEvent::KeyRelease, qtKey, mods);
+    return route(Zone::Map, qtKey, mods, Ev::Release, releaseSpecFor(&synth, h.mods));
+}
+
 bool FocusFilter::eventFilter(QObject* o, QEvent* ev) {
     if (ev->type() == QEvent::ApplicationDeactivate) {
         clientMenuHeld_.clear();

@@ -680,6 +680,28 @@ void MapWidget::wheelEvent(QWheelEvent* e) {
     if (e->phase() == Qt::ScrollEnd) wheelRemainder_ = {};
     e->accept();
 }
+bool MapWidget::clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
+    if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton))
+        return false;
+    // Through the mouse handlers themselves, so a click from another device is the mouse's click.
+    const QPointF global = mapToGlobal(position.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, position, global, button, button, mods);
+    mousePressEvent(&press);
+    if (!presses_.contains(int(button))) return false;
+    QMouseEvent release(QEvent::MouseButtonRelease, position, global, button, Qt::NoButton, mods);
+    mouseReleaseEvent(&release);
+    return true;
+}
+bool MapWidget::wheelAt(QPointF position, int notches, Qt::KeyboardModifiers mods) {
+    if (!input_ || notches == 0) return false;
+    auto p = pointerAt(position, mapToGlobal(position.toPoint()), mods, Qt::NoButton);
+    if (!p) return false;
+    p->kind = MapPointer::Wheel;
+    p->dx = 0;
+    p->dy = 120.0f * (notches > 0 ? 1 : -1);
+    for (int i = 0; i < std::abs(notches); ++i) input_(*p);
+    return true;
+}
 void MapWidget::contextMenuEvent(QContextMenuEvent* e) {
     e->accept();
 }  // worker handles the rendered right-button Click on release

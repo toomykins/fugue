@@ -485,6 +485,26 @@ private slots:
         QCoreApplication::sendEvent(qApp, &deact);  // nothing held any more
         QCOMPARE(mac.count(), 2);
     }
+    // A gamepad's directions are held keys routed in the map zone, so the movement macros run with the command bar focused.
+    void virtualKeyRunsTheMovementMacroFromTheCommandBar() {
+        QSignalSpy mac(filt, &FocusFilter::macroFired);
+        auto* in = win->findChild<QLineEdit*>();
+        in->setFocus();
+        QVERIFY(QTest::qWaitFor([&] { return qApp->focusWidget() == in; }));
+        KeySeen seen;
+        in->installEventFilter(&seen);
+        QVERIFY(filt->virtualKeyPress(Qt::Key_Left));
+        QVERIFY(filt->virtualKeyPress(Qt::Key_Left));  // already held
+        QCOMPARE(mac.count(), 1);
+        QCOMPARE(mac.at(0).at(1).toString(), QString("MoveKey 8 1"));
+        QVERIFY(filt->virtualKeyRelease(Qt::Key_Left));
+        QVERIFY(!filt->virtualKeyRelease(Qt::Key_Left));
+        QCOMPARE(mac.count(), 2);
+        QCOMPARE(mac.at(1).at(1).toString(), QString("MoveKey 8 0"));
+        QVERIFY(mac.at(1).at(2).toBool());
+        QVERIFY(seen.keys.isEmpty());  // the editor saw no key
+        in->removeEventFilter(&seen);
+    }
 
     void routing_data() {
         QTest::addColumn<QString>("cmd");
