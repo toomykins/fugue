@@ -29,6 +29,10 @@
 #include "shell/browserpane.h"
 #include "shell/focusfilter.h"
 #include "shell/fugueicon.h"
+#ifdef FUGUE_HAVE_GAMEPAD
+#include "shell/gamepadwindow.h"
+#include "shell/sdlgamepad.h"
+#endif
 #include "shell/urlopener.h"
 #include "pager/launch.h"
 #include "shell/inputrouter.h"
@@ -759,6 +763,12 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         if (gInt) app.quit();
     });
     intPoll.start(100);
+#ifdef FUGUE_HAVE_GAMEPAD
+    fugue::shell::WindowGamepadTarget padTarget(&filt, &win);
+    fugue::shell::GamepadRouter padRouter(&padTarget);
+    fugue::shell::SdlGamepad pads(&padRouter);
+    pads.start();
+#endif
     int rc = app.exec();
     worker.requestStop();
     if (!worker.wait(4000)) {
