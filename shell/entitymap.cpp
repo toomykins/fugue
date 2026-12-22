@@ -242,7 +242,7 @@ bool EntityMap::AnimationSampler::sample(const model::Atom::Chain& chain, uint32
             // at their tweened parameters, then turned by the tweened matrix, as a settled master with those values is
             // (stock 516.1689, tests/data/master-transform-world ax-*). Endpoints must not silently introduce
             // placement/group/ownership transitions.
-            valid &= ap.master && ap.colorValid && ap.color == liveMaster.color && !ap.visFlags && ap.planeEffects &&
+            valid &= ap.master && ap.colorValid && ap.color == liveMaster.color && (ap.visFlags & ~0x10u) == 0 && ap.planeEffects &&
                      ap.planeEffects->supported && ap.renderSource.isEmpty() && ap.renderTarget.isEmpty() &&
                      ap.screenLoc == liveMaster.screenLoc && ap.hasPlane == liveMaster.hasPlane &&
                      ap.plane == liveMaster.plane && ap.offset == liveMaster.offset &&
@@ -668,7 +668,9 @@ EntityMap::Template EntityMap::TemplateBuilder::construct(const TemplateRequest&
             const bool matrixAdmitted =
                 !ap.master ||
                 (root && (!treeRoot.keepTogether || (treeRoot.underlays.empty() && treeRoot.overlays.empty())));
-            if (!ap.present || !ap.valid || tile_ != 32 || (ap.hasTransform && !matrixAdmitted) || ap.visFlags ||
+            if (!ap.present || !ap.valid || tile_ != 32 || (ap.hasTransform && !matrixAdmitted) ||
+                // VIS_INHERIT_PLANE (0x10) is /tg/'s default on every atom; on a plane master it means nothing.
+                (ap.visFlags & ~(ap.master ? 0x10u : 0u)) ||
                 (ap.animationEffects && !ap.master) || (ap.keepTogether && ap.keepApart) ||
                 (!ap.master && ap.keepTogether) || (ap.keepApart && (root || !treeRoot.keepTogether)) ||
                 ap.resetTransform || !ap.colorValid || ap.blend > 4 || !ap.renderSource.isEmpty() ||

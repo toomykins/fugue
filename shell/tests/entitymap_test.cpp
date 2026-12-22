@@ -1048,6 +1048,37 @@ private slots:
         w.hudAppid.clear();
         QCOMPARE(draw().size(), 1);
     }
+    // /tg/ (NSV13) sets vis_flags = VIS_INHERIT_PLANE (0x10, wire var 0x2000) on every atom, plane masters included. It
+    // means nothing on a master, so it must not refuse one: with it, the game plane's master (it has a filter) fell out
+    // of master-tree admission and its whole plane, walls and objects, was dropped. Other vis_flags still refuse it.
+    void masterWithInheritPlaneVisFlagIsNotRefused() {
+        auto w = world();
+        shell::TurfMap terrain;
+        shell::EntityMap scene;
+        w.hudOrder = {100};
+        w.hudAppid[100] = 10;
+        w.hudIdentity[100] = {2, 7, 11};
+        auto draw = [&] { return scene.prepare(w, terrain.prepare(w, {}, 0, false), reader(), 0, nullptr, true); };
+        const std::string blur = R"("filters":[{"type":1,"flags":1,"paramMask":1,"params":{"bstr":"0000803f"}}])";
+        auto master = [&](const char* vis, bool filtered) {
+            setFields(w.appearances[10], std::string(R"({"appearanceFlags":268435456,"screenLoc":"1,1","hasPlane":true,"plane":0,)") +
+                                             R"("vars":[{"bit":8192,"data":")" + vis + R"("}])" + (filtered ? "," + blur : "") + "}");
+            const auto sprites = draw();
+            const auto found = std::find_if(sprites.begin(), sprites.end(),
+                                            [](const auto& s) { return s.kind == shell::MapSprite::Master; });
+            return found == sprites.end() ? shell::MapSprite() : *found;
+        };
+        for (bool filtered : {false, true}) {
+            const auto inherit = master("1000", filtered);
+            QVERIFY(inherit.planeEffects);
+            QVERIFY(inherit.planeEffects->supported);
+            QCOMPARE(inherit.planeEffects->filters.size(), filtered ? size_t(1) : size_t(0));
+            QCOMPARE(inherit.planeEffects->ignoredFilters, size_t(0));
+            const auto other = master("2000", filtered);  // VIS_INHERIT_ID, refused as before
+            QVERIFY(other.planeEffects);
+            QVERIFY(!other.planeEffects->supported);
+        }
+    }
     // A plane master whose screen_loc is null or "" does nothing in stock 516.1689: its plane draws as if it were
     // absent, whatever filter, alpha, KEEP_TOGETHER, overlay or render target it has. At 1,1 the same master acts
     // (tests/data/master-screen-loc-world).
