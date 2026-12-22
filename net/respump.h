@@ -15,6 +15,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <memory>
 #include <vector>
@@ -94,9 +95,8 @@ public:
     // Tests only: replace the steady clock (ms) so the declaration expiry can be driven without sleeping.
     void setClockForTest(std::function<uint64_t()> f) { clock_ = std::move(f); }
     size_t queued() const { return declQ_.size(); }
-    // Moves the queued declarations for these ids to the front of the queue, in their own batches with their own window
-    // (kMaxUrgentInFlight). Unknown or already-sent ids are ignored. DD serves them after the bundle it is streaming and
-    // one byte-bounded background batch (respump.cpp).
+    // Moves queued declarations for these ids to the front of the queue. Unknown or already-sent ids are ignored.
+    // Urgent batches still wait for the single unanswered ResourceDeclare to be answered or expire.
     void prioritize(const std::vector<uint32_t>& ids);
 
     // Pure helpers, public for tests.
@@ -107,6 +107,17 @@ private:
     struct Decl {
         uint32_t ordinal, id;
         bool urgent;
+        uint64_t gen = 0;  // the declaration lifecycle this queued/batched copy belongs to
+    };
+    // One declared id: how many ResourceDeclare frames carried it, and whether it waits in declQ_ or gave up. `gen` names
+    // the lifecycle: a copy left over from an earlier one (the file was stored and evicted, then declared again) is
+    // skipped by pump() and requeueUnstored() instead of being sent or queued a second time.
+    struct DeclState {
+        uint32_t ordinal = 0;
+        int attempts = 0;
+        bool queued = false;
+        bool gaveUp = false;
+        uint64_t gen = 0;
     };
     // One ResourceDeclare frame. `answered`: a load_rsc offer was positionally guessed onto it (its bundle is
     // streaming); `expired`: past kDeclExpiryMs unanswered - it no longer holds a window slot, but it STAYS in order,
@@ -134,6 +145,7 @@ private:
     struct Xfer {
         Offer of;
         uint32_t total = 0;
+        uint64_t lastMs = 0;                   // when the offer or the last data frame arrived
         std::map<uint32_t, Bytes> parts;       // packet number -> payload
         std::map<uint32_t, uint32_t> offsets;  // packet number -> byte offset
     };
@@ -144,6 +156,10 @@ private:
     void declare(uint32_t ordinal, uint32_t id);
     bool storeBundle(ByteSpan gz, const Offer& of, std::map<uint64_t, int>& hits);
     void settle(const Offer& of, uint64_t matched, size_t payloadBytes);
+    // Declare the still-unstored ids of an abandoned or failed batch again. Bounded: past kMaxDeclareAttempts an id is
+    // given up for the session.
+    void requeueUnstored(const std::vector<Decl>& decls, bool front);
+    uint64_t retryDelayMs(int attempts) const;
     size_t openBatches(bool urgent) const;
     uint64_t nowMs() const;
 
@@ -155,7 +171,9 @@ private:
     std::vector<uint32_t> list_;  // ordinal -> id
     std::unordered_set<uint32_t> known_;
     std::deque<Decl> declQ_;
-    std::unordered_set<uint32_t> declared_;  // ids declared (queued or sent) and not stored yet
+    // Ids declared (queued or sent) and not stored yet. A reader asking for one is told no and waits; declaring it again
+    // on every ask fills the queue with copies that DD then sends over again.
+    std::unordered_map<uint32_t, DeclState> declared_;
     void requeueFront(const std::vector<Decl>& decls);
     std::deque<Batch> out_;  // sent ResourceDeclare frames not yet settled, oldest first (DD answers in this order)
     uint64_t seq_ = 0;
@@ -166,6 +184,7 @@ private:
     std::map<uint32_t, std::string> params_;  // verified id -> the whole-file offer's params
     std::vector<uint32_t> repushed_;
     uint64_t repushCount_ = 0;
+    uint64_t declGen_ = 0;  // last DeclState::gen handed out
     int unverifiedLogged_ = 0;
 };
 
