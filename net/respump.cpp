@@ -30,10 +30,12 @@ constexpr size_t kMaxUnansweredDeclarations =
 constexpr uint64_t kDeclExpiryMs = 30000;  // declaration expiry; frees the window slot only
 // An expired batch stays in order (a late answer still matches it). Past the expiry plus this backoff it is abandoned and
 // its unstored ids are declared again, so a lost declaration is not missing forever. The delay doubles per attempt: 3
-// retries follow the first declaration, at the expiry plus 10, 20 and 40 s, and the id is given up 80 s after the last.
-// Expiry and backoff count from the last Resource frame, since DD answers a batch only after the bundle ahead of it.
+// retries follow the first declaration, at the expiry plus 10, 20 and 40 s, and the id is given up once the last one
+// has waited the expiry plus 80 s. Expiry and backoff count from the last Resource frame, since DD answers a batch only
+// after the bundle ahead of it; kDeclCeilingMs ends the wait however long frames keep arriving.
 constexpr uint64_t kDeclRetryBaseMs = 10000;
 constexpr uint64_t kDeclRetryMaxMs = 80000;
+constexpr uint64_t kDeclCeilingMs = 300000;  // an unanswered batch is abandoned this long after it was sent
 constexpr int kMaxDeclareAttempts = 4;
 // A transfer that answers a declaration and then gets no data frame for this long is dropped and its batch settled as
 // failed, so its ids are declared again instead of waiting forever. Pushes nobody declared are left alone.
@@ -230,7 +232,9 @@ void ResourcePump::tick() {
         int attempts = 1;
         for (const Decl& d : b.decls)
             if (auto it = declared_.find(d.id); it != declared_.end()) attempts = std::max(attempts, it->second.attempts);
-        if (!b.answered && waitingSince(b) + kDeclExpiryMs + retryDelayMs(attempts) < now) {
+        const uint64_t abandonAt =
+            std::min(waitingSince(b) + kDeclExpiryMs + retryDelayMs(attempts), b.sentMs + kDeclCeilingMs);
+        if (!b.answered && abandonAt < now) {
             if (b.expired) st_.declExpired -= b.decls.size();
             std::vector<Decl> decls = b.decls;
             out_.erase(out_.begin() + long(i));

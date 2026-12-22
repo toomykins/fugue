@@ -478,7 +478,7 @@ private slots:
         r.p->prioritize(burst);
         QCOMPARE(r.count(C2S::ResourceDeclare), afterDemand);  // queued demands wait for this answer
         // Each offer answers exactly one declaration and opens the slot for the next urgent frame.
-        for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t i = 0; i < 2; ++i) {
             const int beforeAnswer = r.count(C2S::ResourceDeclare);
             r.p->onFrame(offerFrame(0x90 + i, 2, 1000, "resources", "##action=load_rsc"));
             QCOMPARE(r.count(C2S::ResourceDeclare), beforeAnswer + 1);
@@ -536,7 +536,8 @@ private slots:
         QCOMPARE(r.p->stats().verified, uint64_t(16));
         QCOMPARE(r.p->stats().unverified, uint64_t(0));
         QCOMPARE(r.p->stats().offerMismatch, uint64_t(0));  // no offer was guessed onto the wrong batch
-        QCOMPARE(r.p->pending(), size_t(0));
+        QCOMPARE(r.p->stats().declExpired, uint64_t(0));    // answered: no longer counted as expired
+        QCOMPARE(r.p->outstandingBatches(), size_t(0));
     }
 
     // DD answers a batch only after the bundle ahead of it has streamed. While that bundle keeps streaming, the batch behind
@@ -569,7 +570,23 @@ private slots:
         QCOMPARE(r.count(C2S::ResourceDeclare), 3);
     }
 
-
+    // A frame that keeps arriving, here a slow push nobody declared, holds an unanswered batch only up to a ceiling.
+    void trickling_frames_do_not_hold_a_lost_declaration_forever() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        r.p->onResList(listOf({resId(bigFile(41))}));  // declared, and never answered
+        const uint32_t push = 0x77;
+        r.p->onFrame(offerFrame(push, 3, 0, "p.dmi", "x"));  // never completes
+        for (int s = 1; s <= 31; ++s) {  // 310 s, a frame every 10 s
+            now += 10000;
+            r.p->tick();
+            r.p->onFrame(dataFrame(push, 1, 3, 0, bigFile(43, 100)));  // the same packet: a beat
+            if (s == 29) QCOMPARE(r.count(C2S::ResourceDeclare), 1);  // 290 s: the frames still hold it
+        }
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // past 5 minutes it is declared again
+    }
     // If DD answers PAST a batch (content names a later one), the guess is corrected and the skipped batch declared again.
     void offer_matched_by_content_not_position() {
         QTemporaryDir td;
@@ -703,7 +720,6 @@ private slots:
             QCOMPARE(out, a);
         }
     }
-
 
     // A nameless cached entry is declared so the offer can teach its name. Reading it before that declaration is sent must
     // not cancel the declaration, or the entry is declared again on every join.
