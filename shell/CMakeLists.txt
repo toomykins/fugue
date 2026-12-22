@@ -9,7 +9,14 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS ShaderTools)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)   # fugue.qrc: Fugue's icon (shell/fugueicon.h)
 file(GLOB shell_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+if(NOT TARGET SDL3::SDL3)  # FUGUE_GAMEPAD (top-level CMakeLists.txt)
+  list(FILTER shell_srcs EXCLUDE REGEX "/sdlgamepad\\.cpp$")
+endif()
 add_library(fugue_shell STATIC ${shell_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fugue.qrc)
+if(TARGET SDL3::SDL3)
+  target_link_libraries(fugue_shell PRIVATE SDL3::SDL3)
+  target_compile_definitions(fugue_shell PUBLIC FUGUE_HAVE_GAMEPAD=1)
+endif()
 target_include_directories(fugue_shell PUBLIC ${PROJECT_SOURCE_DIR})
 # fugue_canon: model/json.cpp calls canon::str.
 target_link_libraries(fugue_shell PUBLIC fugue_skin fugue_render fugue_proto fugue_model fugue_net fugue_canon Qt6::Widgets Qt6::WebEngineWidgets Qt6::WebChannel Qt6::Network)
@@ -258,6 +265,12 @@ if(TARGET clientmenu_test)
 endif()
 fugue_shell_test(shell_gamepadmap gamepadmap_test) # stick quantization, direction diffs, zoom repeat
 fugue_shell_test(shell_gamepadrouter gamepadrouter_test) # active pad, arrow keys, clicks, menu, ignored while inactive
+if(TARGET SDL3::SDL3)
+  fugue_shell_test(shell_sdlgamepad sdlgamepad_test) # the SDL backend against a virtual SDL gamepad
+  if(TARGET sdlgamepad_test)
+    target_link_libraries(sdlgamepad_test PRIVATE SDL3::SDL3)
+  endif()
+endif()
 fugue_shell_test(shell_input    input_test)       # keys -> their macro bindings only, command routing
 fugue_shell_test(shell_screenshot screenshot_test) # PNG saves, naming, default screenshot controls
 fugue_shell_test(shell_live     live_test)        # winset -> widgets, menu bar, skin button / menu commands, cross-thread sync
