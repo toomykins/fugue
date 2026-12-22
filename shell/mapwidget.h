@@ -52,6 +52,8 @@ public:
     QSize presentedViewSize() const;
     // Where a pixel of the presented scene is in the widget (the FUGUE_AUTO_RIGHTCLICK dev hook).
     QPointF sceneToWidget(QPointF scenePixel) const;
+    // The middle of the presented scene, in widget coordinates.
+    QPointF presentedCenter() const;
     // A press and release of `button` at a widget position, and wheel notches there (positive zooms in), as the
     // mouse would send them. For input devices that are not the mouse; false when nothing took the input.
     bool clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods = Qt::NoModifier);

@@ -271,6 +271,7 @@ MapPresentation MapWidget::presentation() const {
     return mapPresentation(size(), scene, tile, settings_);
 }
 QSize MapWidget::presentedViewSize() const { return presentation().destination.size().toSize(); }
+QPointF MapWidget::presentedCenter() const { return presentation().destination.center(); }
 QPointF MapWidget::sceneToWidget(QPointF scenePixel) const {
     const auto placement = presentation();
     return placement.destination.topLeft() + scenePixel * placement.scale;
@@ -683,6 +684,7 @@ void MapWidget::wheelEvent(QWheelEvent* e) {
 bool MapWidget::clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
     if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton))
         return false;
+    if (presses_.contains(int(button))) return false;  // the mouse already holds it
     // Through the mouse handlers themselves, so a click from another device is the mouse's click.
     const QPointF global = mapToGlobal(position.toPoint());
     QMouseEvent press(QEvent::MouseButtonPress, position, global, button, button, mods);

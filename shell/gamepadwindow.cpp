@@ -4,7 +4,6 @@
 #include "shell/skinwindow.h"
 
 namespace fugue::shell {
-
 WindowGamepadTarget::WindowGamepadTarget(FocusFilter* filter, SkinWindow* window) : filter_(filter), window_(window) {}
 
 void WindowGamepadTarget::directionKey(int qtKey, bool pressed) {
@@ -23,19 +22,12 @@ MapWidget* WindowGamepadTarget::map() const {
     return map && map->isVisible() && !map->presentedViewSize().isEmpty() ? map : nullptr;
 }
 
-static QPointF mapCenter(MapWidget* map) {
-    // The presented size is in widget pixels already, so it is added to where the scene starts, not scaled again.
-    const QSize view = map->presentedViewSize();
-    const QPointF local = map->sceneToWidget({0, 0}) + QPointF(view.width() / 2.0, view.height() / 2.0);
-    return map->rect().contains(local.toPoint()) ? local : QPointF(map->rect().center());
-}
-
 void WindowGamepadTarget::clickMap(Qt::MouseButton button) {
-    if (MapWidget* m = map()) m->clickAt(mapCenter(m), button);
+    if (MapWidget* m = map()) m->clickAt(m->presentedCenter(), button);
 }
 
 void WindowGamepadTarget::zoomMap(int notch) {
-    if (MapWidget* m = map()) m->wheelAt(mapCenter(m), notch);
+    if (MapWidget* m = map()) m->wheelAt(m->presentedCenter(), notch);
 }
 
 void WindowGamepadTarget::toggleClientMenu() {

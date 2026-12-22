@@ -746,6 +746,9 @@ private slots:
         QCOMPARE(events.back().dy, -120.0f);
         QCOMPARE(events.back().click.over.ref, 42u);
         events.resize(mouseEvents);
+        // The 3x3 view is scaled up and letterboxed in this 320x240 widget: its middle is not the scaled middle of
+        // the presented size.
+        QCOMPARE(map.presentedCenter(), QPointF(160, 120));
         // Geometry and identity in a newer pending frame must not leak into picking.
         setFields(w.appearances[1], R"({"screenLoc":"EAST,NORTH","overlays":[2]})");
         w.appearances[2] = w.appearances[1];
