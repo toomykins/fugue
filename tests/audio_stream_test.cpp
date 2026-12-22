@@ -168,7 +168,8 @@ private slots:
             QVERIFY2(frames >= 0, "the stream never ended");
             QVERIFY2(frames > 0 && frames <= whole, qPrintable(QString("%1 frames, intact %2").arg(frames).arg(whole)));
         }
-    }};
+    }
+};
 
 FUGUE_TEST_GUILESS_MAIN(AudioStreamTest)
 #include "audio_stream_test.moc"
