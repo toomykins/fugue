@@ -1,5 +1,5 @@
-#include <atomic>
 #include "audio/clip.h"
+#include <atomic>
 #include "audio/pcmstream.h"
 #include <cmath>
 #include <cstring>

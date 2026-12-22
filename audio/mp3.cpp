@@ -8,8 +8,7 @@
 #include "audio/clip.h"
 #include "audio/pcmstream.h"
 
-#define DR_MP3_IMPLEMENTATION
-#define DR_MP3_NO_STDIO
+#define DR_MP3_NO_STDIO  // as in dr_mp3_impl.cpp, which compiles the implementation
 #include "audio/third_party/dr_mp3.h"
 
 namespace fugue::audio {
