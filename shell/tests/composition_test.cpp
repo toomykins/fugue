@@ -9,6 +9,7 @@
 #include <limits>
 #include <bit>
 #include <cmath>
+#include "shell/compositionplan.h"
 #include "shell/entitymap.h"
 #include "shell/mapinput.h"
 #include "shell/drawkey.h"
@@ -277,6 +278,44 @@ private slots:
         f.size = std::numeric_limits<double>::max();
         direct.filters = {f};
         QVERIFY(direct.valid({992, 672}));
+    }
+    // /tg/-derived games set vis_flags = VIS_INHERIT_PLANE (0x10; wire var 0x2000) on every atom, plane masters
+    // included. It only matters to an atom shown through a vis_contents holder, so it must not make a master
+    // unsupported. Any other vis_flags bit still does, alone or combined with 0x10.
+    void masterWithInheritPlaneVisFlagStillDraws() {
+        auto hex = [](unsigned value) { return QString::asprintf("%02x%02x", value & 0xff, value >> 8 & 0xff); };
+        auto master = [&](unsigned visFlags, int blend) {
+            QJsonArray vars;
+            if (visFlags) vars.append(QJsonObject{{"bit", 0x2000}, {"data", hex(visFlags)}});
+            if (blend) vars.append(QJsonObject{{"bit", 0x100}, {"data", QString::asprintf("%02x", blend)}});
+            return QJsonObject{{"plane", -90}, {"vars", vars}};
+        };
+        auto decode = [](const QJsonObject& fields) {
+            return decodePlaneEffects(
+                model::appearanceOf(QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString()), true);
+        };
+        QVERIFY(decode(master(0, 0)).supported);
+        QVERIFY(decode(master(0x10, 0)).supported);
+        QVERIFY(decode(master(0x10, 4)).supported);
+        QVERIFY(!decode(master(0x20, 0)).supported);
+        QVERIFY(!decode(master(0x30, 0)).supported);
+        // The plan keeps the plane under such a master instead of refusing it.
+        auto sprite = [](int plane, bool isMaster) {
+            MapSprite s;
+            s.plane = plane;
+            s.kind = isMaster ? MapSprite::Master : MapSprite::Entity;
+            s.image = QImage(32, 32, QImage::Format_RGBA8888_Premultiplied);
+            s.image.fill(Qt::white);
+            s.size = QSize(32, 32);
+            s.position = QPoint(0, 0);
+            return s;
+        };
+        MapSprites sprites{sprite(-2, false), sprite(-2, true)};
+        sprites[1].planeEffects = std::make_shared<PlaneEffects>(decode(master(0x10, 0)));
+        const auto plan = CompositionPlan::build(sprites, QRect(0, 0, 32, 32), {true});
+        QVERIFY(plan->supported);
+        QVERIFY(plan->masterDisposition.at(-2) != CompositionPlan::MasterDisposition::Refused);
+        QVERIFY(!plan->final.empty());
     }
     void unsupportedPlaneFilterFallback() {
         const QJsonObject outline{{"type", 2}, {"flags", 1}, {"paramMask", 0x23}, {"params", "00000040ff00ffff0000"}};
