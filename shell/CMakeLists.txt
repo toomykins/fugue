@@ -256,6 +256,8 @@ if(TARGET clientmenu_test)
   set_tests_properties(shell_clientmenu_native PROPERTIES LABELS "clientmenu;native" RUN_SERIAL TRUE
     ENVIRONMENT "${_shell_profile_env};QT_QPA_PLATFORM=${_shell_native_platform}")
 endif()
+fugue_shell_test(shell_gamepadmap gamepadmap_test) # stick quantization, direction diffs, zoom repeat
+fugue_shell_test(shell_gamepadrouter gamepadrouter_test) # active pad, arrow keys, clicks, menu, ignored while inactive
 fugue_shell_test(shell_input    input_test)       # keys -> their macro bindings only, command routing
 fugue_shell_test(shell_screenshot screenshot_test) # PNG saves, naming, default screenshot controls
 fugue_shell_test(shell_live     live_test)        # winset -> widgets, menu bar, skin button / menu commands, cross-thread sync
