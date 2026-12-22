@@ -120,6 +120,37 @@ private slots:
         QVERIFY(large.bounded.preparedPlan()->storage.workPixels < large.reference.preparedPlan()->storage.workPixels);
         qInfo() << comparisons << "exact full RGBA GPU comparisons; not presentation/timing evidence";
     }
+    void aFailingSpriteDoesNotBlankTheRest() {
+        GpuComparison gpu;
+        const QRect source(0, 0, 32, 16);
+        QVERIFY2(gpu.initialize(source.size()), "Required GPU backend could not be initialized");
+        const int limit = gpu.rhi->resourceLimit(QRhi::TextureSizeMax);
+        const std::unique_ptr<QRhiTexture> oversized(gpu.rhi->newTexture(QRhiTexture::RGBA8, QSize(limit + 1, 1)));
+        if (oversized->create()) QSKIP("this backend does not fail texture creation over the size limit");
+        auto patch = [](QColor color, int x, float layer) {
+            MapSprite s = test::ink(0);
+            s.image = QImage(8, 8, QImage::Format_RGBA8888);
+            s.image.fill(color);
+            s.position = QPoint(x, 0);
+            s.layer = layer;
+            return s;
+        };
+        MapSprites scene;
+        scene.push_back(patch(Qt::red, 0, 1));
+        MapSprite wide = patch(Qt::blue, 8, 2);
+        wide.image = QImage(limit + 1, 1, QImage::Format_RGBA8888);  // fails to create where the limit is checked
+        wide.image.fill(Qt::blue);
+        wide.size = QSize(8, 8);
+        scene.push_back(wide);
+        scene.push_back(patch(Qt::green, 16, 3));
+        scene.push_back(patch(Qt::yellow, 24, 4));
+        const auto image = gpu.render(gpu.reference, scene, source);
+        QVERIFY(!image.isNull());
+        QCOMPARE(image.pixelColor(4, 4), QColor(Qt::red));
+        QCOMPARE(image.pixelColor(12, 4).alpha(), 0);  // the one that failed is not drawn
+        QCOMPARE(image.pixelColor(20, 4), QColor(Qt::green));
+        QCOMPARE(image.pixelColor(28, 4), QColor(Qt::yellow));
+    }
     // Sets of tests/data/stock-parity-world, replayed without a server: replay/<set>.txt is what DreamDaemon 516.1689
     // sent this client for the set (the app's recorder, FUGUE_RECORD_DIR), replay/res its resources, and
     // replay/<set>.png the map stock DreamSeeker 516.1689 drew for the same world, grabbed six seconds after login
