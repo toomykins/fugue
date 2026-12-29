@@ -1697,7 +1697,7 @@ window "chatpane"
         compact::init(QString());
         compact::setServer(QString());
     }
-    // The line is written to the state dir, so the next run's Logs -> Copy still shows it (as map diag does), sanitised.
+    // The line is written to the state dir, so the next run's Logs -> Copy still shows it, sanitised.
     void theDiagIsKeptAcrossRuns() {
         QTemporaryDir dir;
         const QString path = dir.filePath("compactdiag.txt");

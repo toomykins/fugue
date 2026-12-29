@@ -188,8 +188,7 @@ public:
         resize(dialogW, dialogH);
 
         QSettings settings(settingsPath_, QSettings::IniFormat);
-        QString server = settings.value(QStringLiteral("server"), QStringLiteral("game.ss13.moe:7777")).toString();
-        if (server.trimmed().isEmpty()) server = QStringLiteral("game.ss13.moe:7777");
+        const QString server = settings.value(QStringLiteral("server")).toString();
         serverEdit_->setText(server);
         accountEdit_->setText(settings.value(QStringLiteral("account")).toString());
 

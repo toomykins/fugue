@@ -63,7 +63,7 @@ QByteArray fakeTombstone() {
     QByteArray entry = pbNum(1, 4290) + pbMsg(2, thread);
     QByteArray sig = pbNum(1, 11) + pbMsg(2, "SIGSEGV") + pbMsg(4, "SEGV_MAPERR");
     QByteArray t = pbNum(1, 0);  // (a real tombstone has NULs: arch = 0)
-    t += pbMsg(2, "google/panther/panther:16/BP4A");                       // build fingerprint
+    t += pbMsg(2, "vendor/device/device:16/BUILD");                       // build fingerprint
     t += pbNum(6, 4290) + pbMsg(10, sig) + pbMsg(14, "bad_alloc at http://127.0.0.1:41999/0123456789abcdef0123456789abcdef/");
     t += pbMsg(16, entry);
     // the parts that can hold secrets: logcat, open files, mappings, memory dumps
@@ -205,7 +205,7 @@ private slots:
         const QStringList secrets{QStringLiteral("placeholdervalue"), QStringLiteral("TOKENPAYLOAD"), QStringLiteral("Bearer"),
                                   QStringLiteral("COOKIEVALUE123"), QStringLiteral("csrftoken"), fakeGhTokenQ(""),
                                   QString::fromLatin1(fakeSkLive()), QStringLiteral("THREADNAMETOKEN"), QStringLiteral("key.txt"),
-                                  QStringLiteral("google/panther"), QStringLiteral("password"), QStringLiteral("Cookie")};
+                                  QStringLiteral("vendor/device"), QStringLiteral("password"), QStringLiteral("Cookie")};
         for (const QString& s : secrets) QVERIFY2(!ex.contains(s), qPrintable(s));
         // The abort message still goes through logredact with the rest of the section (the 32-hex path secret goes).
         const QJsonObject r = record("CRASH_NATIVE", 5, 11, 1766000000000, "", QString::fromLatin1(pb.toBase64()));
@@ -293,14 +293,14 @@ private slots:
     // A worked example (printed with -v1 / in the test log): what Logs -> Copy shows for a native crash, after redaction.
     void theSectionAsTheUserWouldCopyIt() {
         const QString trace =
-            "Build fingerprint: 'google/panther/panther:16/BP4A/12345:user/release-keys'\npid: 4242, tid: 4290, name: Fugue-audio  >>> io.github.toomykins.fugue <<<\n"
+            "Build fingerprint: 'vendor/device/device:16/BUILD/12345:user/release-keys'\npid: 4242, tid: 4290, name: Fugue-audio  >>> io.github.toomykins.fugue <<<\n"
             "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000010\nAbort message: (none) for ExamplePlayer at http://127.0.0.1:41999/0123456789abcdef0123456789abcdef/\n"
             "backtrace:\n      #00 pc 000000000007f2c4  /data/app/~~x==/io.github.toomykins.fugue-y==/lib/arm64/libfugue-android_arm64-v8a.so (fugue::audio::MidiStream::pull+84)\n"
             "      #01 pc 00000000000912a8  /data/app/~~x==/io.github.toomykins.fugue-y==/lib/arm64/libfugue-android_arm64-v8a.so (fugue::audio::Mixer::render+212)\n"
             "x0  0000007123456789  x1  00000071aabbccdd\nmemory near x0:\n    0000007123456780 6a6f686e646f6500\n";
         const QList<QJsonObject> recs = {record("CRASH_NATIVE", 5, 11, 1766000000000, "crash: Fugue-audio account=ExamplePlayer", trace),
                                          record("EXIT_SELF", 1, 0, 1765990000000, "")};
-        const QString log = "=== RUN START 2026-12-16T09:00:00 ===\n[android] version=0.5.10 device=Pixel\n[session] connected to 10.0.0.5:7777 account=ExamplePlayer\n"
+        const QString log = "=== RUN START 2026-12-16T09:00:00 ===\n[android] version=0.5.10 device=Android\n[session] connected to 192.0.2.10:7777 account=ExamplePlayer\n"
                             "[android] SkinWindow: shown\n[android sink: opened rate=48000]\n"
                             "=== RUN START 2026-12-16T10:00:00 ===\n[android] version=0.5.10\n";
         const QString text = formatSection(parse(infoJson(recs)), 1766000600000) + previousRunSection(log);

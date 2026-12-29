@@ -121,10 +121,7 @@ void androidApplyFitScale() {
         return;
     }
 
-    // The activity is sensorLandscape, but orient by longest/shortest side so a pre-rotation reading is still landscape.
-    // The game runs edge to edge into the display cutout (layoutInDisplayCutoutMode shortEdges/always), so the usable
-    // area is the whole display: the measured full size, the laid-out content size and usable+cutout, whichever is
-    // largest (WindowMetrics can report the size without the cutout strip). The cutout is logged, not subtracted.
+    // The game runs edge to edge into the display cutout; use the largest measured bounds to fill the display.
     const int cutW = m.usableW + m.cutL + m.cutR, cutH = m.usableH + m.cutT + m.cutB;
     const int fullW = std::max({std::max(m.fullW, m.fullH), std::max(m.contentW, m.contentH), std::max(cutW, cutH)});
     const int fullH = std::max({std::min(m.fullW, m.fullH), std::min(m.contentW, m.contentH), std::min(cutW, cutH)});
