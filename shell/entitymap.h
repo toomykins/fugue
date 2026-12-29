@@ -43,7 +43,6 @@ public:
     int64_t nextChangeNs() const { return nextChangeNs_; }
     // After prepare(): work was left for a later preparation (a deferred template, frame, recipe or decode).
     bool incomplete() const { return incomplete_ || icons_.unfinished(); }
-    const IconCache& iconCache() const { return icons_; }
 
 private:
     const QString mapName_;  // immutable scope; caches/instances never cross MAPs

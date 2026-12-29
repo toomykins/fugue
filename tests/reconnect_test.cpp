@@ -42,7 +42,7 @@ struct ScriptedServer {
     uint16_t seq0 = 0;
     C2s login1, probeAnswer, rehandshake, login2;
     bool login1Ok = false, probeOk = false, rehandshakeOk = false, login2Ok = false;
-    Bytes rehandshakePlain, login1Plain, login2Plain;
+    Bytes rehandshakePlain;
 
     ScriptedServer() {
         lfd = socket::create(AF_INET, SOCK_STREAM, 0);
@@ -99,7 +99,6 @@ struct ScriptedServer {
             uint32_t k = reply(hs);
             Bytes p;
             login1Ok = readC2s(login1) && decryptBody(login1.body, k, p);
-            login1Plain = p;
             sendS2c(S2C::Probe, Bytes{7, 8, 9}, k);
             probeOk = readC2s(probeAnswer) && decryptBody(probeAnswer.body, k, p) && p == Bytes{7, 8, 9};
             sendS2c(S2C::Reboot, Bytes{}, k);
@@ -112,7 +111,6 @@ struct ScriptedServer {
                 h2.field3 = le32(&rehandshakePlain[8]);
                 uint32_t k2 = reply(h2);
                 login2Ok = readC2s(login2) && decryptBody(login2.body, k2, p);
-                login2Plain = p;
             }
         }
         socket::close(fd);

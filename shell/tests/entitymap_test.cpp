@@ -1050,7 +1050,6 @@ private slots:
     }
     // vis_flags (wire var 0x2000) mean nothing on a plane master, so none of them refuses one, with or without a filter.
     void masterWithVisFlagsIsNotRefused() {
-
         auto w = world();
         shell::TurfMap terrain;
         shell::EntityMap scene;
@@ -1063,7 +1062,6 @@ private slots:
             setFields(w.appearances[10],
                       std::string(R"({"appearanceFlags":268435456,"screenLoc":"1,1","hasPlane":true,"plane":0,)") +
                           R"("vars":[{"bit":8192,"data":")" + vis + R"("}])" + (filtered ? "," + blur : "") + "}");
-
             const auto sprites = draw();
             const auto found = std::find_if(sprites.begin(), sprites.end(),
                                             [](const auto& s) { return s.kind == shell::MapSprite::Master; });
@@ -1112,7 +1110,6 @@ private slots:
         for (const char* vis : {"0100", "0200", "0400", "0800", "1000", "2000", "4000", "8000", "ff00"})
             QVERIFY2(std::abs(outlineAt1500(vis) - 2.5) < 1e-6, vis);
     }
-
     // A plane master whose screen_loc is null or "" does nothing in stock 516.1689: its plane draws as if it were
     // absent, whatever filter, alpha, KEEP_TOGETHER, overlay or render target it has. At 1,1 the same master acts
     // (tests/data/master-screen-loc-world).

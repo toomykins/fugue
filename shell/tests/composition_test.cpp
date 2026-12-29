@@ -287,7 +287,6 @@ private slots:
             QJsonArray vars;
             if (visFlags) vars.append(QJsonObject{{"bit", 0x2000}, {"data", hex(visFlags)}});
             if (blend) vars.append(QJsonObject{{"bit", 0x100}, {"data", QString::asprintf("%02x", blend)}});
-
             return QJsonObject{{"plane", -90}, {"vars", vars}};
         };
         auto decode = [](const QJsonObject& fields) {
@@ -299,7 +298,6 @@ private slots:
             QVERIFY(decode(master(flags, 0)).supported);
             QVERIFY(decode(master(flags, 4)).supported);
         }
-
         // The plan keeps the plane under such a master instead of refusing it.
         auto sprite = [](int plane, bool isMaster) {
             MapSprite s;

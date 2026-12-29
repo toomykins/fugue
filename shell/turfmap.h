@@ -27,7 +27,6 @@ public:
     // After prepare(): when the camera could next move by itself (the eye's glide, an animated client offset);
     // INT64_MAX when it is still.
     int64_t nextChangeNs() const { return nextChangeNs_; }
-    const IconCache& iconCache() const { return icons_; }
     // CPU reference/capture of the visible map; presentation uses prepare() without this copy.
     QImage compose(const model::World& world, const Read& read, int64_t nowNs = 0);
 

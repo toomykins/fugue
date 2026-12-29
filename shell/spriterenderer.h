@@ -1,6 +1,5 @@
 // QRhi sprite resources are GUI-thread-only; the source draw list is immutable.
 #pragma once
-#include <QString>
 #include "shell/mapsprite.h"
 #include "shell/surfaceplan.h"
 #include "shell/compositionmetrics.h"
@@ -47,17 +46,6 @@ public:
         uint64_t candidatePasses = 0, reachablePasses = 0;
         QSize sourceSize;
         double prepareMs = 0;
-        // Whole-run draw-side failures. A sprite whose resource fails is skipped, the
-        // rest still draw: say which resource failed.
-        uint64_t spritesSkipped = 0, textureFailures = 0, pipelineFailures = 0, bindingFailures = 0, surfaceFailures = 0;
-        uint64_t texturesLive = 0, textureBytes = 0;
-        int maxTexture = 0;
-        QSize largestTexture;
-        QString lastAbort;  // "texture 64x64 plane=-1 kind=0", ...
-        // The device renders float surfaces (a filtered plane master needs them: without, its plane is refused and not
-        // drawn at all), in 32 bits; the planes the latest plan refused, "-1,13".
-        bool floatSurfaces = false, floatFormat32 = false;
-        QString refusedPlanes;
     };
     Stats takeStats();
 

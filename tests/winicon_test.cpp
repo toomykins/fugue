@@ -230,7 +230,6 @@ private slots:
         // The preload declaration owns the single unanswered slot, so prioritizing does not overlap it.
         QCOMPARE(std::count_if(sent.begin(), sent.end(), [](const auto& s) { return s.first == C2S::ResourceDeclare; }),
                  1);
-
         serve(files[0], "first.png");
         // As soon as its response is offered, the urgent ordinal is sent before its data completes.
         Bytes last;
