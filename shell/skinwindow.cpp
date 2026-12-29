@@ -220,6 +220,18 @@ private:
 // flush on the window's bottom edge.
 constexpr int kStatusBarH = 19;
 
+// The compact layout's status pane selector (logical px): the tab button, its hide button beside it, and the room a top
+// row must keep for both next to the menu bar.
+constexpr int kStatusSelectorW = 112;
+constexpr int kStatusSelectorTopRowW = 120;
+constexpr int kStatusHideButtonW = 44;  // also the minimum touch target height of a top row button
+constexpr int kStatusRowGap = 5;         // between the menu bar and the selector
+constexpr int kStatusHideGap = 4;        // between the selector and its hide button
+constexpr int kStatusSelectorIconPad = 28;  // button chrome around the label with the tab's icon
+constexpr int kStatusSelectorTextPad = 24;  // the same, without the icon
+constexpr int kStatusSelectorMinW = 88;
+constexpr int kSharedTopRowSpan = kStatusRowGap + kStatusSelectorTopRowW + kStatusHideGap + kStatusHideButtonW;
+
 SkinWindow::SkinWindow(QWidget* parent) : QWidget(parent), live_(std::make_shared<skin::LiveSkin>()) {
     setObjectName("skinwindow");
     setAutoFillBackground(true);
@@ -264,7 +276,7 @@ SkinWindow::SkinWindow(QWidget* parent) : QWidget(parent), live_(std::make_share
                 if (owner == widgets_.end() || owner->second != source) return;
                 statusTabLabel_ = label;
                 if (statusShow_ && nativeStatusToolbar_ && !statusApplied_) {
-                    const int textWidth = std::max(0, statusShow_->width() - 28);
+                    const int textWidth = std::max(0, statusShow_->width() - kStatusSelectorIconPad);
                     statusShow_->setText(statusShow_->fontMetrics().elidedText(statusTabLabel_, Qt::ElideRight, textWidth));
                 }
             });
@@ -369,7 +381,7 @@ int SkinWindow::statusBarHeight() const { return status_ && !status_->isHidden()
 void SkinWindow::setBottomInset(int px) {
     px = std::max(0, px);
     if (px == bottomInset()) return;
-    setProperty("fugueBottomInset", px);
+    bottomInset_ = px;
     if (status_ && !status_->isHidden())  // the status strip rides above the keyboard, with the client it belongs to
         status_->setGeometry(0, std::max(0, height() - px - kStatusBarH), width(), kStatusBarH);
     if (!live_ || !live_->loaded()) return;
@@ -949,7 +961,7 @@ void SkinWindow::apply(const skin::SkinSnapshot& s) {
                 }
             }
             const bool sharedTopRow = topMenu && (!statusInfoKey_.empty() || !statusBrowserKey_.empty()) &&
-                statusSplit_.box.x1 >= topMenu->geometry().right() + 1 + 173;
+                statusSplit_.box.x1 >= topMenu->geometry().right() + 1 + kSharedTopRowSpan;
             if (sharedTopRow) {
                 const int rowHeight = nativeToolbarRowHeight_ > 0 ? nativeToolbarRowHeight_ : topMenu->height();
                 const int rowBottom = topMenu->geometry().y() + rowHeight;
@@ -1299,16 +1311,10 @@ void SkinWindow::rebuildMenu(const skin::Menu& m) {
     menuActs_.clear();
     menuChk_.clear();
     if (bar_) {
-        // clear() removes actions but does not destroy the QMenus created by addMenu(). Remove the actions first,
-        // while the QMenus and their QPlatformMenus are still alive: with a native platform menu bar (Android's
-        // QAndroidPlatformMenuBar, macOS) deleting a QMenu first leaves its QPlatformMenu in the native list, and the
-        // next ActionChanged event (menu->setEnabled below) calls tag() on that freed object.
+        // clear() removes actions, but does not destroy the QMenus created by addMenu().
         const auto actions = bar_->actions();
-        QList<QMenu*> menus;
-        for (QAction* action : actions)
-            if (QMenu* menu = action->menu()) menus.append(menu);
+        for (QAction* action : actions) delete action->menu();
         bar_->clear();
-        for (QMenu* menu : menus) delete menu;
     }
     if (m.empty()) {
         if (bar_) bar_->hide();
@@ -1809,8 +1815,8 @@ void SkinWindow::foldButtons(const skin::SkinSnapshot& s) {
             }
             const skin::Rect u = skin::unionOf(buttons, row);
             const bool topRow = u.y0 <= 4;
-            const int menuWidth = topRow ? std::clamp(fr.button->sizeHint().width(), 88, 120) : u.dx();
-            const int menuHeight = topRow ? std::max(44, u.dy()) : u.dy();
+            const int menuWidth = topRow ? std::clamp(fr.button->sizeHint().width(), kStatusSelectorMinW, kStatusSelectorTopRowW) : u.dx();
+            const int menuHeight = topRow ? std::max(kStatusHideButtonW, u.dy()) : u.dy();
             fr.button->setGeometry(u.x0, u.y0 + menuBarHeight(), menuWidth, menuHeight);
             fr.button->show();
             fr.button->raise();
@@ -1836,7 +1842,7 @@ void SkinWindow::placeStatusShowButton() {
     }
     const bool hasNativeStatusSelector = (!statusInfoKey_.empty() && !statView_.tabs.isEmpty()) || !statusBrowserKey_.empty();
     const bool sharedTopRow = !vert && topMenu && hasNativeStatusSelector &&
-        box.x1 >= topMenu->geometry().right() + 1 + 173;
+        box.x1 >= topMenu->geometry().right() + 1 + kSharedTopRowSpan;
     nativeStatusToolbar_ = sharedTopRow;
     const int toolbarHeight = sharedTopRow && nativeToolbarRowHeight_ > 0
                                   ? nativeToolbarRowHeight_
@@ -1894,10 +1900,10 @@ void SkinWindow::placeStatusShowButton() {
                 browser->page()->runJavaScript(QStringLiteral("window.__fugueCompactOpenStatusList&&window.__fugueCompactOpenStatusList()"));
         });
     }
-    int w = 112, x = box.x0, y = box.y0 + menuBarHeight();
+    int w = kStatusSelectorW, x = box.x0, y = box.y0 + menuBarHeight();
     if (sharedTopRow) {
-        w = 120;
-        x = topMenu->geometry().right() + 5;
+        w = kStatusSelectorTopRowW;
+        x = topMenu->geometry().right() + kStatusRowGap;
         y = topMenu->geometry().y();
     } else if (!vert) {
         w = std::max(0, box.dx());
@@ -1914,7 +1920,7 @@ void SkinWindow::placeStatusShowButton() {
         statusShow_->setText(QStringLiteral("Status"));
     } else {
         statusShow_->setIcon(QIcon());
-        statusShow_->setText(statusShow_->fontMetrics().elidedText(statusTabLabel_, Qt::ElideRight, std::max(0, w - 24)));
+        statusShow_->setText(statusShow_->fontMetrics().elidedText(statusTabLabel_, Qt::ElideRight, std::max(0, w - kStatusSelectorTextPad)));
     }
     if (!statusApplied_ && !statusInfoKey_.empty()) {
         const auto it = widgets_.find(statusInfoKey_);
@@ -1937,7 +1943,7 @@ void SkinWindow::placeStatusShowButton() {
         connect(statusHide_, &QPushButton::clicked, this, &SkinWindow::toggleStatusPane);
     }
     if (sharedTopRow && !statusApplied_) {
-        statusHide_->setGeometry(x + w + 4, y, 44, toolbarHeight);
+        statusHide_->setGeometry(x + w + kStatusHideGap, y, kStatusHideButtonW, toolbarHeight);
         statusHide_->show();
         statusHide_->raise();
     } else {
@@ -2169,7 +2175,7 @@ void SkinWindow::setStatView(const StatView& v) {
             statusShow_->setIcon(panel->tabButton()->icon());
             statusShow_->setIconSize(panel->tabButton()->iconSize());
             statusShow_->setText(statusShow_->fontMetrics().elidedText(
-                panel->tabButton()->text(), Qt::ElideRight, std::max(0, statusShow_->width() - 28)));
+                panel->tabButton()->text(), Qt::ElideRight, std::max(0, statusShow_->width() - kStatusSelectorIconPad)));
         }
     }
 }
@@ -2179,7 +2185,6 @@ void SkinWindow::showBrowse(const QString& name, const QString& params, const QS
     host_->open(name, params, html, skinRevision);
 }
 void SkinWindow::closeBrowse(const QString& name) { host_->close(name); }
-void SkinWindow::closeAllPopups() { host_->closeAllPopups(); }
 // output(file, control) loads the file into that browser control, never into a window of its own.
 void SkinWindow::showOutputFile(const QString& control, const QString& html) {
     if (declaresBrowser(control))

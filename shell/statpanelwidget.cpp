@@ -277,12 +277,22 @@ void StatPanelWidget::setStatusToggleVisible(bool offered) {
     statusToggle_->setVisible(compact_ && offered && !toolbarHosted_);
 }
 void StatPanelWidget::updateTabButton() {
+    if (!compact_) return;  // setCompact(true) brings the button up to date
     const bool has = view_.selected >= 0 && view_.selected < view_.tabs.size();
+    const QString text = has ? view_.tabs[view_.selected] : QStringLiteral("Stats");
+    const int iconPx = fontMetrics().height();
+    const QColor color = tabButton_->palette().buttonText().color();
+    const bool enabled = !view_.tabs.isEmpty();
+    if (text == tabButtonText_ && iconPx == tabButtonIconPx_ && color == tabButtonColor_ && enabled == tabButton_->isEnabled())
+        return;  // setView runs on every Stat() update; the pixmap is redrawn only when the button changed
+    tabButtonText_ = text;
+    tabButtonIconPx_ = iconPx;
+    tabButtonColor_ = color;
     // The dropdown cue is a drawn down triangle (an icon), not a glyph the phone's font may lack.
-    tabButton_->setIcon(compactIcon::make(compactIcon::Glyph::Down, fontMetrics().height(), tabButton_->palette().buttonText().color()));
-    tabButton_->setIconSize(QSize(fontMetrics().height(), fontMetrics().height()));
-    tabButton_->setText(has ? view_.tabs[view_.selected] : QStringLiteral("Stats"));
-    tabButton_->setEnabled(!view_.tabs.isEmpty());
+    tabButton_->setIcon(compactIcon::make(compactIcon::Glyph::Down, iconPx, color));
+    tabButton_->setIconSize(QSize(iconPx, iconPx));
+    tabButton_->setText(text);
+    tabButton_->setEnabled(enabled);
 }
 void StatPanelWidget::openTabList(QWidget* anchor) {
     if (view_.tabs.isEmpty()) return;

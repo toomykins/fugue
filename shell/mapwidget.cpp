@@ -37,6 +37,13 @@ static void initMapResources() { Q_INIT_RESOURCE(mapshaders); }
 
 namespace fugue::shell {
 namespace {
+#ifdef Q_OS_ANDROID
+constexpr int kTouchLongPressMs = 500;       // a still touch this long is a right click
+constexpr qreal kTouchSlopDp = 12.0;       // movement under this is still a tap (Android logical px are dp)
+constexpr qreal kPinchNotchRatio = 1.25;   // each wheel notch of a pinch is this change in finger distance
+constexpr float kWheelNotchDelta = 120.0f; // Windows' delta per wheel notch, as wheelAt sends
+constexpr int kPinchMaxNotches = 8;        // per event
+#endif
 QShader shader(const char* path) {
     QFile f(QString::fromUtf8(path));
     if (!f.open(QIODevice::ReadOnly)) return {};
@@ -140,7 +147,7 @@ MapWidget::MapWidget(QWidget* parent) : QRhiWidget(parent) {
     touchTimer_ = new QTimer(this);
     touchTimer_->setSingleShot(true);
     touchTimer_->setTimerType(Qt::PreciseTimer);
-    touchTimer_->setInterval(500);
+    touchTimer_->setInterval(kTouchLongPressMs);
     connect(touchTimer_, &QTimer::timeout, this, &MapWidget::touchLongPress);
 #endif
     overlay_ = new QLabel(this);
@@ -716,14 +723,13 @@ void MapWidget::wheelEvent(QWheelEvent* e) {
 bool MapWidget::clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
     if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton)) return false;
     if (presses_.contains(int(button))) return false;  // the mouse already holds it
-    // Route synthetic device input through the ordinary mouse handlers.
+    // Through the mouse handlers themselves, so a click from another device is the mouse's click.
     const QPointF global = mapToGlobal(position.toPoint());
     QMouseEvent press(QEvent::MouseButtonPress, position, global, button, button, mods);
     mousePressEvent(&press);
     if (!presses_.contains(int(button))) return false;
     QMouseEvent release(QEvent::MouseButtonRelease, position, global, button, Qt::NoButton, mods);
     mouseReleaseEvent(&release);
-
     return true;
 }
 bool MapWidget::wheelAt(QPointF position, int notches, Qt::KeyboardModifiers mods) {
@@ -734,7 +740,6 @@ bool MapWidget::wheelAt(QPointF position, int notches, Qt::KeyboardModifiers mod
     p->dx = 0;
     p->dy = 120.0f * (notches > 0 ? 1 : -1);
     for (int i = 0; i < std::abs(notches); ++i) input_(*p);
-
     return true;
 }
 void MapWidget::contextMenuEvent(QContextMenuEvent* e) {
@@ -753,7 +758,7 @@ void MapWidget::touchLongPress() {
     if (!input_ || touchMode_ != TouchMode::Pending) return;
     const qreal dx = touchLastPos_.x() - touchStartPos_.x();
     const qreal dy = touchLastPos_.y() - touchStartPos_.y();
-    if (std::hypot(dx, dy) >= 12.0) return;
+    if (std::hypot(dx, dy) >= kTouchSlopDp) return;
     touchMode_ = TouchMode::LongPressed;
     pressPointer(touchStartPos_, touchStartGlobal_, Qt::NoModifier, Qt::RightButton);
     if (presses_.contains(int(Qt::RightButton)))
@@ -766,22 +771,22 @@ void MapWidget::emitPinchNotches(QPointF centroid, QPointF global, Qt::KeyboardM
             if (auto p = pointerAt(centroid, global.toPoint(), mods, Qt::NoButton)) {
                 p->kind = MapPointer::Wheel;
                 p->dx = 0;
-                p->dy = qreal(direction) * 120.0f;
+                p->dy = qreal(direction) * kWheelNotchDelta;
                 input_(*p);
             }
         }
     };
-    while (pinchAccum_ >= 1.25 && emitted < 8) {
+    while (pinchAccum_ >= kPinchNotchRatio && emitted < kPinchMaxNotches) {
         emitNotch(1);
-        pinchAccum_ /= 1.25;
+        pinchAccum_ /= kPinchNotchRatio;
         ++emitted;
     }
-    while (pinchAccum_ <= 0.8 && emitted < 8) {
+    while (pinchAccum_ <= 1 / kPinchNotchRatio && emitted < kPinchMaxNotches) {
         emitNotch(-1);
-        pinchAccum_ /= 0.8;
+        pinchAccum_ *= kPinchNotchRatio;
         ++emitted;
     }
-    pinchAccum_ = std::clamp(pinchAccum_, 0.8 / 1.25, 1.25 * 1.25);
+    pinchAccum_ = std::clamp(pinchAccum_, 1 / (kPinchNotchRatio * kPinchNotchRatio), kPinchNotchRatio * kPinchNotchRatio);
 }
 void MapWidget::touchEvent(QTouchEvent* event) {
     const QEvent::Type type = event->type();
@@ -937,7 +942,7 @@ void MapWidget::touchEvent(QTouchEvent* event) {
     if (touchMode_ == TouchMode::Pending) {
         const qreal dx = touchLastPos_.x() - touchStartPos_.x();
         const qreal dy = touchLastPos_.y() - touchStartPos_.y();
-        if (std::hypot(dx, dy) >= 12.0) {  // ~12 dp: Android logical pixels are density-independent
+        if (std::hypot(dx, dy) >= kTouchSlopDp) {
             if (touchTimer_) touchTimer_->stop();
             pressPointer(touchStartPos_, touchStartGlobal_, mods, Qt::LeftButton);
             if (auto it = presses_.find(int(Qt::LeftButton)); it != presses_.end()) it->dragged = true;

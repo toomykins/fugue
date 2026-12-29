@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#if defined(_LIBCPP_VERSION)
 #include <compare>
+#endif
 #include <vector>
 #include <optional>
 #include "shell/staticaffine.h"
@@ -35,6 +37,7 @@ struct PlaneFilter {
     std::shared_ptr<const QImage> image;
     ColorMatrix material = identityColor;
     bool operator==(const PlaneFilter&) const = default;
+#if defined(_LIBCPP_VERSION)
     // Explicit lexicographic order in member order. libc++ (NDK r26) lacks a three-way comparison for std::array,
     // which makes the defaulted operator<=> implicitly deleted there.
     std::partial_ordering operator<=>(const PlaneFilter& o) const {
@@ -65,6 +68,9 @@ struct PlaneFilter {
         if (auto c = cmp(image.get(), o.image.get()); c != 0) return c;
         return arrayCmp(material, o.material);
     }
+#else
+    auto operator<=>(const PlaneFilter&) const = default;
+#endif
 };
 struct PlaneEffects {
     // Structural/transform admission. Unsupported filters are omitted instead

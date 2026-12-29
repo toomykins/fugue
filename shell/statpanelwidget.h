@@ -118,6 +118,9 @@ private:
     bool toggleOffered_ = false;
     bool compact_ = false;
     bool toolbarHosted_ = false;
+    QString tabButtonText_;  // what updateTabButton last drew
+    int tabButtonIconPx_ = 0;
+    QColor tabButtonColor_;
     QTableWidget* table_ = nullptr;
     StatView view_;
     QColor prefix_, suffix_;

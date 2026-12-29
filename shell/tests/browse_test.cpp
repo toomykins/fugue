@@ -1038,19 +1038,6 @@ private slots:
         QTRY_VERIFY(map.isNull());  // popup deletion is also route retirement
         QCOMPARE(win->mapRoutes()->snapshot().size(), before);
     }
-    // A join to another world closes every browse() popup of the old one (a redirect page must not outlive its link).
-    void worldJoinClosesEveryPopup() {
-        auto* host = win->browseHost();
-        win->live()->setPopups({"redirpop", "otherpop"});
-        win->showBrowse("redirpop", "window=redirpop;size=200x100", "<p>byond://h:1?token=abc</p>");
-        win->showBrowse("otherpop", "window=otherpop;size=200x100", "<p>two</p>");
-        QVERIFY(host->popupFor("redirpop"));
-        QVERIFY(host->popupFor("otherpop"));
-        win->closeAllPopups();
-        QVERIFY(!host->popupFor("redirpop"));
-        QVERIFY(!host->popupFor("otherpop"));
-        QVERIFY(!host->openWindows().contains("redirpop"));
-    }
     void runtimeQueuesAndRetirement() {
         auto live = win->live();
         auto* host = win->browseHost();

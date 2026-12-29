@@ -66,7 +66,7 @@ public:
     // Android: the on-screen keyboard covers this many bottom pixels; the skin client (and so the chat input bar) is laid out
     // above it. Always 0 on desktop.
     void setBottomInset(int px);
-    int bottomInset() const { return property("fugueBottomInset").toInt(); }  // a property: no layout change
+    int bottomInset() const { return bottomInset_; }  // not a layout change by itself: the caller lays out
     // The window size that gives the skin its designed client area (menu bar and status strip included), or the client
     // area a winset of the main window's size has asked for since the skin was built: stock opens the skin at the size
     // a world sets in Login() (516.1689).
@@ -107,7 +107,6 @@ public:
     void showBrowse(const QString& name, const QString& params, const QString& html,
                     quint64 skinRevision = ~quint64(0));
     void closeBrowse(const QString& name);
-    void closeAllPopups();  // a join to another world: the old world's browse() windows all close
     void showOutputFile(const QString& control, const QString& html);
     void pageCall(const QString& window, const QString& fn, const QStringList& args);  // output(v, "win.ctl:fn")
     // Local .output currently supports browser function calls, not OUTPUT text/replacement forms.
@@ -317,6 +316,7 @@ private:
     BrowseHost* host_ = nullptr;
     QSize design_{640, 480};
     bool syncing_ = false, syncQueued_ = false;
+    int bottomInset_ = 0;  // the soft keyboard's height (setBottomInset)
 };
 
 }  // namespace fugue::shell

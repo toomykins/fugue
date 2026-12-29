@@ -191,8 +191,8 @@ void LocalOrigin::process(const ConnP& c) {
     }
     if (pages_.contains(file)) {
         const QString rawQuery = u.query(QUrl::FullyEncoded);
-        const bool internal = rawQuery.contains(QStringLiteral("__fuguePane")) ||
-                              rawQuery.contains(QStringLiteral("__fugueDocument"));
+        const bool internal = injector_ && (rawQuery.contains(QStringLiteral("__fuguePane")) ||
+                                            rawQuery.contains(QStringLiteral("__fugueDocument")));
         if (u.hasQuery() && !internal) {  // a `location='?...'` navigation reached the server: a Topic; 204 keeps the document
             st_.topics++;
             emit topic("?" + QString::fromLatin1(QUrl(target).query(QUrl::FullyEncoded).toLatin1()));

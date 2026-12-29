@@ -37,8 +37,8 @@
 #include <atomic>
 #include "shell/androidpopups.h"
 #include "shell/popupgeometry.h"
-#include "shell/skinwindow.h"
 #endif
+#include "shell/skinwindow.h"
 
 namespace fugue::shell {
 
@@ -56,10 +56,10 @@ static qreal byondDpr(const QWidget* w) {
 #endif
 }
 #ifdef Q_OS_ANDROID
-constexpr int kAndroidPopupHeaderH = 44;  // logical px (dp): also the close button touch target
-constexpr int kAndroidPopupMargin = 8;    // logical px kept between the sheet and the client edges
-constexpr int kAndroidPopupClosePx = 44;
-constexpr int kAndroidPopupGripPx = 44;    // resize grip (header, next to the close button)
+constexpr popupgeometry::Params kSheetDefaults{};
+constexpr int kAndroidPopupHeaderH = kSheetDefaults.header;  // also the close button touch target
+constexpr int kAndroidPopupClosePx = kAndroidPopupHeaderH;
+constexpr int kAndroidPopupGripPx = kAndroidPopupHeaderH;  // resize grip (header, next to the close button)
 constexpr int kAndroidPopupGripGap = 16;   // keeps the grip and the close button from being confused
 std::atomic<int> gAndroidVisibleSheets{0};  // sheets currently shown, readable from the Android UI thread
 
@@ -233,8 +233,6 @@ QSize PopupWidget::contentSize() const { return QSize(width(), std::max(0, heigh
 popupgeometry::Params PopupWidget::params() const {
     popupgeometry::Params p;
     p.client = androidClientRect(parentWidget());
-    p.header = kAndroidPopupHeaderH;
-    p.margin = kAndroidPopupMargin;
     return p;
 }
 void PopupWidget::setInitialGeometry(int requestedW, int requestedH, bool posSet, int posX, int posY, int fallbackW,
@@ -868,7 +866,9 @@ void BrowseHost::open(const QString& name0, const QString& params, const QString
         auto i = slots_.find(name);
         if (i != slots_.end()) {
             origin_->removePage(i->file);
+#ifdef Q_OS_ANDROID
             i->popup->hide();  // gone from the screen now, not at the next event-loop turn
+#endif
             i->popup->deleteLater();
             slots_.erase(i);
         }
@@ -974,12 +974,9 @@ void BrowseHost::close(const QString& name) {
     slots_.erase(it);
 }
 
-void BrowseHost::closeAllPopups() {
-    QStringList names;
-    for (auto it = slots_.constBegin(); it != slots_.constEnd(); ++it)
-        if (it->popup && !it->hidden) names << it.key();
-    for (const QString& n : names) close(n);
-    if (!names.isEmpty()) LOGB("world join: %d popup(s) closed\n", int(names.size()));
+bool BrowseHost::compactPage() const {
+    const auto* skin = qobject_cast<const SkinWindow*>(anchor_);
+    return skin && skin->compactActive();
 }
 
 BrowserPane* BrowseHost::paneFor(const QString& window) const {
@@ -1351,7 +1348,7 @@ QString BrowseHost::handleCall(BrowserPane* from, const model::ByondUrl& u) {
     if (u.path == "__ready") {
         if (from) from->markReady();
         return {};
-    } else if (u.path == "__fugue_compact") {
+    } else if (u.path == "__fugue_compact" && compactPage()) {
         const QString op = QString::fromStdString(u.get("op"));
         const QString labelPrefix = QStringLiteral("status-label:");
         if (op.startsWith(labelPrefix)) {

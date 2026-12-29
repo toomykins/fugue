@@ -57,9 +57,8 @@ public:
     QPointF sceneToWidget(QPointF scenePixel) const;
     // The middle of the presented scene, in widget coordinates.
     QPointF presentedCenter() const;
-    // Synthetic pointer helpers for desktop and Android gamepad backends; use the normal mouse event path.
-    // `wheelAt` sends one notch per unit (positive zooms in); false when input was not accepted.
-
+    // A press and release of `button` at a widget position, and wheel notches there (positive zooms in), as the
+    // mouse would send them. For input devices that are not the mouse; false when nothing took the input.
     bool clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods = Qt::NoModifier);
     bool wheelAt(QPointF position, int notches, Qt::KeyboardModifiers mods = Qt::NoModifier);
     // Explicit GUI-thread capture of the last complete native MAP composition.
