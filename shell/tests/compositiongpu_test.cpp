@@ -189,10 +189,22 @@ private slots:
         scene.push_back(patch(Qt::yellow, 24, 4));
         const auto image = gpu.render(gpu.reference, scene, source);
         QVERIFY(!image.isNull());
+        const auto stats = gpu.reference.takeStats();
+        QCOMPARE(stats.textureFailures, uint64_t(1));
+        QCOMPARE(stats.spritesSkipped, uint64_t(1));
+        QCOMPARE(stats.largestTexture, QSize(limit + 1, 1));
+        QVERIFY2(stats.lastAbort.contains("texture"), qPrintable(stats.lastAbort));
         QCOMPARE(image.pixelColor(4, 4), QColor(Qt::red));
         QCOMPARE(image.pixelColor(12, 4).alpha(), 0);  // the one that failed is not drawn
         QCOMPARE(image.pixelColor(20, 4), QColor(Qt::green));
         QCOMPARE(image.pixelColor(28, 4), QColor(Qt::yellow));
+        // The counters run for the whole life of the renderer: the next frame counts it again, and draws the rest again.
+        scene[2].position += QPoint(0, 4);
+        const auto again = gpu.render(gpu.reference, scene, source);
+        QVERIFY(!again.isNull());
+        QCOMPARE(gpu.reference.takeStats().spritesSkipped, uint64_t(2));
+        QCOMPARE(again.pixelColor(20, 8), QColor(Qt::green));
+        QCOMPARE(again.pixelColor(28, 4), QColor(Qt::yellow));
     }
 
     void stockParityReplay_data() {
