@@ -3,7 +3,6 @@
 #include "app/androidexit.h"
 #include "shell/exitinfo.h"
 #include "shell/compactdiag.h"
-#include "shell/mapdiag.h"
 #include "account/store.h"
 #include "shell/logredact.h"
 #include "fugue_version.h"
@@ -373,8 +372,6 @@ bool scanLastRunCrashed(const QString& logPath) {
 void androidDiagSetup(const QString& stateDir) {
     QDir().mkpath(stateDir);
     g_stateDir = stateDir;
-    // The map diagnostics keep their last snapshot here; this run reads the previous run's before it writes its own.
-    shell::mapdiag::setPersistPath(QDir(stateDir).filePath(QStringLiteral("mapdiag.txt")));
     shell::compactdiag::setPersistPath(QDir(stateDir).filePath(QStringLiteral("compactdiag.txt")));
     const QString logPath = androidDiagLogPath(stateDir);
     g_previousRunCrashed = scanLastRunCrashed(logPath);  // before rotating/appending this run
@@ -531,9 +528,7 @@ QString androidDiagReadTail(const QString& stateDir, int maxLines) {
     if (maxLines < 20) maxLines = 20;
     const int appLines = maxLines * 3 / 4;
     const int sessionLines = maxLines - appLines;
-    // The map diagnostics first, so one copy carries them whatever the log's tail holds: the previous run's last snapshot
-    // (the run a bug report is usually about), then this run's latest.
-    QString out = shell::mapdiag::previousRunSection() + shell::mapdiag::section() + shell::compactdiag::section();
+    QString out = shell::compactdiag::section();
     // The previous run first (what a bug report needs when the app died): the platform's exit record, then the tail of the
     // previous run's own log. The current run follows, as before.
     {

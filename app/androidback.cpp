@@ -7,7 +7,6 @@
 #include <QPointer>
 #include <QPushButton>
 #include <atomic>
-#include "app/androiddiag.h"
 #include "app/backdecision.h"
 #include "shell/compactmode.h"
 #include "shell/androidpopups.h"
@@ -18,8 +17,6 @@ std::atomic<bool> g_gameActive{false};  // read on the Android UI thread, writte
 std::atomic<bool> g_confirmOpen{false};
 QPointer<QWidget> g_gameWindow;         // GUI thread only
 QPointer<QMessageBox> g_confirm;        // GUI thread only
-
-void log(const QString& s) { androidDiagCheckpoint(QStringLiteral("[android] back: ") + s); }
 
 // GUI thread. A Qt::Dialog window: Qt's Android window code shows the system bars again for a regular top-level window
 // (QAndroidPlatformWindow::updateSystemUiVisibility -> showNormal) but skips Popup/Dialog/Sheet windows, so the immersive
@@ -43,10 +40,7 @@ void showConfirm() {
     QObject::connect(box, &QDialog::finished, qApp, [box, quit](int) {
         g_confirmOpen = false;
         if (box->clickedButton() == quit) {
-            log(QStringLiteral("quit confirmed - disconnecting"));
             QCoreApplication::quit();
-        } else {
-            log(QStringLiteral("quit cancelled - back to the game"));
         }
     });
     box->open();  // not exec(): the game keeps running behind it
@@ -55,13 +49,11 @@ void showConfirm() {
 // closes that (a QDialog is rejected); only with neither does it ask to quit.
 void closeWhatIsOpenOrConfirm() {
     if (QWidget* popup = QApplication::activePopupWidget()) {
-        log(QStringLiteral("closing the open menu/popup instead of asking"));
         popup->close();
         return;
     }
     QWidget* modal = QApplication::activeModalWidget();
     if (modal && modal != g_gameWindow.data() && modal != g_confirm.data()) {
-        log(QStringLiteral("closing the open window (%1) instead of asking").arg(QString::fromLatin1(modal->metaObject()->className())));
         if (auto* d = qobject_cast<QDialog*>(modal)) d->reject();
         else modal->close();
         return;
@@ -83,11 +75,6 @@ bool androidBackHandle() {
     const bool game = g_gameActive.load();
     const bool pageList = shell::compact::pageListOpen();  // set by the page itself (it posts list-open / list-closed)
     const BackDecision d = decideBack(popup, confirm, game, pageList);
-    log(QStringLiteral("%1 (popup=%2 confirm=%3 game=%4)")
-            .arg(QString::fromLatin1(backDecisionName(d)))
-            .arg(popup)
-            .arg(confirm)
-            .arg(game));
     switch (d) {
         case BackDecision::Pass: return false;
         case BackDecision::ClosePopup:

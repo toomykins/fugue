@@ -269,20 +269,6 @@ std::string Session::relogin() {
     return login(hr);
 }
 
-// The link's parameters lead the Login body as "?params": the credential's own first byte is 0x00 (the guest block's
-// and the account record's alike) and ends that text, so with none the body starts at that 0x00 as it always has
-// (stock DreamSeeker 516, decrypted from a capture). Spent by the first login: a login again on the same connection
-// (after a Reboot) is not a click on the link.
-void Session::prependConnectParams(Bytes& body) {
-    if (cfg_.connectParams.empty()) return;
-    logf("connect params: " + std::to_string(cfg_.connectParams.size()) + " bytes lead the login (contents never logged)");
-    Bytes topic;
-    topic.push_back('?');
-    topic.insert(topic.end(), cfg_.connectParams.begin(), cfg_.connectParams.end());
-    body.insert(body.begin(), topic.begin(), topic.end());
-    cfg_.connectParams.clear();
-}
-
 std::string Session::login(const HandshakeReply& hr) {
     // --- Login credential: the guest block from the per-install digest, or a caller-minted account record ---
     pace(40, 150);
@@ -299,7 +285,6 @@ std::string Session::login(const HandshakeReply& hr) {
         if (!cerr.empty()) logf("cauth: " + cerr + " (this login's key is not remembered)");
         if (rec.size() >= 44)
             for (int i = 0; i < 4; i++) rec[rec.size() - 27 + i] = uint8_t(k >> (8 * i));
-        prependConnectParams(rec);
         if (!sendFrame(C2S::Login, rec)) return "send login failed";
         // A hub-registered server answers with a CertChallenge a few hundred ms later; a bare one starts its world-init
         // burst (or closes, for a rejected identity). A challenge read here is answered by handle(), and one arriving
@@ -329,7 +314,6 @@ std::string Session::login(const HandshakeReply& hr) {
         Bytes cred = mintGuestCredential(dg, window);
         logf("machine identity: computer_id=" + std::to_string(st_.computerId) + " (per-install sid, state dir " +
              cfg_.stateDir + ")");
-        prependConnectParams(cred);
         if (!sendFrame(C2S::Login, cred)) return "send login failed";
     }
 

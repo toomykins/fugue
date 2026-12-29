@@ -121,7 +121,6 @@ signals:
     void commandRequested(const QString& command);  // winset command=...
     void chatPageReady();
     void worldLink(const QString& url);  // a page link to another world (byond://host:port)
-    void pageSource(const QString& page);  // the page (window name) that sent the worldLink / commandRequested right after
     void popupClosedByPlayer(const QString& name);
     // The world's `on-close` command for a popup the player closed (never one the world closed itself). It is set
     // by winset and runs exactly as if typed; see routeWorldCommand in shell/inputrouter.h.

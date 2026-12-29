@@ -2,7 +2,6 @@
 #include "app/inboxadmit.h"
 #include "net/textmacro.h"
 #include "app/mapframeclock.h"
-#include "shell/mapdiag.h"
 #include "shell/turfmap.h"
 #include "shell/entitymap.h"
 #include "shell/mapmenu.h"
@@ -35,7 +34,7 @@
 #include "model/world.h"
 #include "net/input.h"
 #include "net/reconnect.h"
-#include "pager/connectlink.h"
+#include "pager/redact.h"
 #include "pager/target.h"
 #include "proto/enc_c2s_0002_input.h"
 #include "proto/msg.h"
@@ -46,9 +45,6 @@
 #include "shell/recipefiler.h"
 #include "skin/skinfeed.h"
 #include "skin/winicon.h"
-#ifdef Q_OS_ANDROID
-#include "app/androiddiag.h"
-#endif
 
 using namespace fugue;
 
@@ -145,58 +141,11 @@ void SessionWorker::run() {
     auto log = [](const std::string& m) { std::fprintf(stderr, "[session] %s\n", m.c_str()); };
     std::unique_ptr<net::Session> s;
     bool sameConnection = false, viaLink = false;
-    // A page's world link (the GUI thread) joins like a pushed link(): moves the request to linkTarget_/linkParams_.
-    auto takeJoin = [&] {
-        std::lock_guard<std::mutex> g(joinMu_);
-        if (joinTarget_.empty()) return false;
-        linkTarget_ = std::move(joinTarget_);
-        linkParams_ = std::move(joinParams_);
-        joinTarget_.clear();
-        joinParams_.clear();
-        return true;
-    };
-    // Points cfg_ at linkTarget_ with its params for the next Session.
-    auto applyLink = [&] {
-        const size_t colon = linkTarget_.rfind(':');
-        const std::string host = linkTarget_.substr(0, colon);
-        const uint16_t port = uint16_t(std::atoi(linkTarget_.c_str() + colon + 1));
-        linkTarget_.clear();
-        cfg_.connectParams = std::move(linkParams_);  // the new Session's Login carries them (net/session.h)
-        linkParams_.clear();
-        std::fprintf(stderr, "[session] world redirect -> %s:%u (params %s)\n", host.c_str(), unsigned(port),
-                     cfg_.connectParams.empty() ? "none" : "redacted");
-        // Whatever world it is (the same address too: a redirect page's token join), the old world's popups go.
-        for (const std::string& n : openPopups_) emit browseClosed(QString::fromStdString(n));
-        openPopups_.clear();
-        emit worldJoining();
-        if (host != cfg_.host || port != cfg_.port) {
-            cfg_.host = host;
-            cfg_.port = port;
-            std::lock_guard<std::mutex> g(verbsMu_);
-            verbSnap_.reset();  // the old world's verbs, until the new world's Verb entries
-            emit worldAddress(QString::fromStdString(host), port);
-        }
-    };
     for (bool first = true;; first = false) {
         reconnect_ = false;
-        // A join asked for between two sessions (the retry wait, or after a failed or closed one) goes straight to the
-        // target: no Session, and no login, to the old world first.
-        if (takeJoin()) {
-            applyLink();
-            viaLink = true;
-            sameConnection = false;
-            if (s) s->close();
-        }
         if (!sameConnection) s = std::make_unique<net::Session>(cfg_, log);
         const auto started = std::chrono::steady_clock::now();
         net::SessionEnding e = runSession(*s, first, sameConnection);
-        {  // why the loop ended, for session.log: "closed by the client" alone does not say whether a link, a click or a stop did it
-            std::lock_guard<std::mutex> g(joinMu_);
-            std::fprintf(stderr, "[session] ending (%s): %s%s%s\n", e.loggedIn ? "was in-game" : "never in-game",
-                         stop_ ? "stop " : "", reconnect_ ? (!joinTarget_.empty() || !linkTarget_.empty() ? "join-link " : "reconnect ") : "",
-                         s->stats().serverClosed ? "server-closed" : (s->stats().rebootRequested ? "reboot" : ""));
-        }
-        if (takeJoin()) reconnect_ = true;
 
         if (live_)
             for (const auto& name : live_->clearRuntimeBrowsers()) {
@@ -207,19 +156,23 @@ void SessionWorker::run() {
         viaLink = !linkTarget_.empty();
         if (stop_) return;
         net::ReconnectStep step = net::reconnectStep(e, first, reconnect_);
-        if (e.afterLink) {  // the join a link started: its params are spent once in, or when no retry follows
-            if (e.loggedIn || step.delayMs < 0) cfg_.connectParams.clear();
-            if (!e.loggedIn && step.delayMs < 0 && !reconnect_)
-                emit worldJoinFailed(QString::fromStdString(cfg_.host + ":" + std::to_string(cfg_.port)),
-                                     QString::fromStdString(e.why.empty() ? std::string("the server did not answer") : e.why));
-        }
         if (viaLink) {  // at most one a second, so worlds linking to each other (or to themselves) cannot spin the client
             reconnect_ = false;
             const auto age =
                 std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started)
                     .count();
             step.delayMs = int(std::max<int64_t>(0, 1000 - age));
-            applyLink();
+            const size_t colon = linkTarget_.rfind(':');
+            const std::string host = linkTarget_.substr(0, colon);
+            const uint16_t port = uint16_t(std::atoi(linkTarget_.c_str() + colon + 1));
+            linkTarget_.clear();
+            if (host != cfg_.host || port != cfg_.port) {
+                cfg_.host = host;
+                cfg_.port = port;
+                std::lock_guard<std::mutex> g(verbsMu_);
+                verbSnap_.reset();
+                emit worldAddress(QString::fromStdString(host), port);
+            }
         }
         sameConnection = step.sameConnection;
         if (!sameConnection) s->close();
@@ -274,27 +227,11 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     };
     std::vector<MapChoice> mapChoices;
     int menuZ = 0;
-#ifdef Q_OS_ANDROID
-    bool androidAfterLogin = false;
-    int androidFrameTraceCount = 0;
-    quint64 androidMapEmitCount = 0;
-    auto androidTraceMapEmit = [&](const char* where) {
-        ++androidMapEmitCount;
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker: emit mapFrameAvailable #%1 at %2")
-                                              .arg(androidMapEmitCount)
-                                              .arg(QString::fromLatin1(where)));
-    };
-#endif
     emit mapMenuReady(shell::MapMenu{});  // close any popup from the old world
     emit mapViewSize(0, 0);
     emit hoverName({});
     if (mapMetrics_) mapMetrics_->reset();
-    if (mapMailbox_ && mapMailbox_->publish(QImage(), QRect(), 0, 0)) {
-#ifdef Q_OS_ANDROID
-        androidTraceMapEmit("reset-main");
-#endif
-        emit mapFrameAvailable();
-    }
+    if (mapMailbox_ && mapMailbox_->publish(QImage(), QRect(), 0, 0)) emit mapFrameAvailable();
     shell::TurfMap turfMap;
     shell::EntityMap entityMap;
     struct NamedScene {
@@ -307,16 +244,8 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     std::map<uint64_t, std::unique_ptr<NamedScene>> namedScenes;
     if (mapRoutes_)
         for (const auto& route : mapRoutes_->snapshot())
-            if (route.mailbox->publish({}, {}, 0, 0)) {
-#ifdef Q_OS_ANDROID
-                androidTraceMapEmit("reset-route");
-#endif
-                emit mapFrameAvailable();
-            }
+            if (route.mailbox->publish({}, {}, 0, 0)) emit mapFrameAvailable();
     shell::MapVisibility mapVisibility;
-    QString missingDetail;  // the last mapdiag "missing icons" scan (every 2 s while any file is missing)
-    std::chrono::steady_clock::time_point missingScanAt{};
-    std::set<uint32_t> mapMissingResources;  // icon files the map asked for and the store lacked, when last asked (mapdiag)
     const auto traceSelector = qgetenv("FUGUE_ATOM_TRACE");
     auto atomTrace = traceSelector.isEmpty()
                          ? std::optional<shell::AtomTrace>{}
@@ -493,15 +422,6 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     uint64_t mapInputs = 0;
     s.setObserver([&](uint16_t type, ByteSpan body) {
         ++mapInputs;
-#ifdef Q_OS_ANDROID
-        if (androidAfterLogin && androidFrameTraceCount < 100) {
-            ++androidFrameTraceCount;
-            fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker frame %1 type=0x%2 len=%3")
-                                                  .arg(androidFrameTraceCount)
-                                                  .arg(type, 4, 16, QLatin1Char('0'))
-                                                  .arg(static_cast<qulonglong>(body.size())));
-        }
-#endif
         if (type == S2C::Resource) return;  // resource-pump frames are not model input
         if (rec_) rec_->s2c(type, body);
         // The handshake precedes this observer, including on a reboot/relogin.
@@ -606,16 +526,13 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                     // Stock DreamSeeker joins the linked world in the same window, whichever world it is (pager/target.h
                     // refuses a hub name or a missing port). An identical skin keeps every control's state across it.
                     std::string why;
-                    std::optional<pager::ConnectLink> t = pager::parseConnectLink(lf.url, &why);
+                    std::optional<std::string> t = pager::parseTarget(lf.url, &why);
                     std::fprintf(stderr, "[link] world %s: %s\n", pager::redactSecretParams(lf.url).substr(0, 200).c_str(),
-                                 t ? ("joining " + t->hostPort + " in this window").c_str() : why.c_str());
-                    if (t && !pushedLinks_.allow(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count())) {
-                        emit localOutput(QString("Link not followed: too many world links in a minute."));
-                    } else if (!t) {
+                                 t ? ("joining " + *t + " in this window").c_str() : why.c_str());
+                    if (!t) {
                         emit localOutput(QString::fromStdString("Link not followed: " + why));
                     } else {
-                        linkTarget_ = t->hostPort;
-                        linkParams_ = t->params;
+                        linkTarget_ = *t;
                         reconnect_ = true;
                     }
                 } else {
@@ -715,10 +632,6 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     net::SessionEnding out;
     out.afterReboot = afterReboot;
     std::string err = afterReboot ? s.relogin() : s.connectAndLogin();
-#ifdef Q_OS_ANDROID
-    fugue::app::androidDiagCheckpoint(
-        QStringLiteral("[android] worker: connectAndLogin returned err=%1").arg(QString::fromStdString(err)));
-#endif
     if (first) emit loggedIn(QString::fromStdString(err));
     out.connected = s.stats().connected;
     if (!err.empty()) {
@@ -727,10 +640,6 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         return out;
     }
     out.loggedIn = true;
-#ifdef Q_OS_ANDROID
-    androidAfterLogin = true;
-    fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker: login ok; tracing first 100 server frames"));
-#endif
 
     uint64_t skinLoadsSeen = 0;
     uint64_t mapTextSkinGeneration = UINT64_MAX;
@@ -1436,15 +1345,12 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                 Bytes data;
                 if (!s.resources().readStored(id, data)) {
                     rscWanted.push_back(id);
-                    mapMissingResources.insert(id);
                     return false;
                 }
-                mapMissingResources.erase(id);
                 bytes = QByteArray(reinterpret_cast<const char*>(data.data()), qsizetype(data.size()));
                 return true;
             };
             const bool paceWanted = mapPace.wanted(mapInputs, renderNs, mapMailbox_ && mapMailbox_->inFlight());
-            if (!paceWanted) shell::mapdiag::noteSkipped();
             if (paceWanted) {
                 auto map = turfMap.prepare(w, readMapResource, renderNs, false, entityMap.hudMargins());
                 // Admission domain is the tiles the presented source rectangle actually shows,
@@ -1484,90 +1390,12 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                 mapPace.prepared(
                     mapInputs, std::min(turfMap.nextChangeNs(), entityMap.nextChangeNs()), changed,
                     entityMap.incomplete() || (map.geometry.visibility && map.geometry.visibility->deferredCells));
-                {   // Live-map diagnostics (shell/mapdiag.h): what this scene holds and what it still lacks.
-                    shell::mapdiag::WorkerState d;
-                    d.scene = shell::mapdiag::summarize(sprites);
-                    d.haveEye = w.haveEye;
-                    d.eyeX = w.eyeX;
-                    d.eyeY = w.eyeY;
-                    d.eyeZ = w.viewZ;
-                    d.sight = w.sight;
-                    d.seeInvisible = w.seeInvisible;
-                    d.seeInDark = w.seeInDark;
-                    d.entityIcons = entityMap.iconCache().census();
-                    d.turfIcons = turfMap.iconCache().census();
-                    d.entityDeferred = entityMap.deferredWork();
-                    d.iconsUnfinished = entityMap.iconCache().unfinished() || turfMap.iconCache().unfinished();
-                    d.visibilityDeferred = map.geometry.visibility && map.geometry.visibility->deferredCells;
-                    if (mapMetrics_) {
-                        const auto totals = mapMetrics_->totals();
-                        d.composed = totals.composed;
-                        d.published = totals.published;
-                    }
-                    d.resList = s.resources().listSize();
-                    d.resStored = s.resources().storedCount();
-                    d.resPending = s.resources().pending();
-                    d.resUnverified = s.resources().stats().unverified;
-                    {
-                        const auto& rs = s.resources().stats();
-                        d.resDeclared = rs.declared;
-                        d.resExpired = rs.declExpired;
-                        d.resSkipped = rs.declSkipped;
-                        d.resBytes = rs.bytesStored;
-                        d.resDataFrames = rs.dataFrames;
-                        d.resOffers = rs.offers;
-                    }
-                    d.resMissing = mapMissingResources.size();
-                    if (!mapMissingResources.empty() && now >= missingScanAt) {
-                        missingScanAt = now + std::chrono::seconds(2);
-                        // Which atoms need the missing files (root icon and one level of overlays/underlays), by name.
-                        std::map<uint32_t, std::pair<std::string, int>> users;  // id -> first name, atoms
-                        std::map<uint32_t, uint32_t> ordinalOf;
-                        auto note = [&](const proto::Appearance& f, uint32_t ord, const std::string& who) {
-                            if (ord >= w.resources.size()) return;
-                            const uint32_t rid = w.resources[ord].first;
-                            if (!mapMissingResources.count(rid)) return;
-                            auto& u = users[rid];
-                            if (u.second++ == 0) u.first = who;
-                            ordinalOf[rid] = ord;
-                        };
-                        for (const auto& [key, atom] : w.atoms) {
-                            if (!atom.hasPos) continue;
-                            const auto it = w.appearances.find(atom.appid);
-                            if (it == w.appearances.end()) continue;
-                            const auto& f = it->second.fields;
-                            note(f, f.iconResID, f.name);
-                            for (const auto* list : {&f.overlays, &f.underlays})
-                                for (uint32_t child : *list)
-                                    if (const auto c = w.appearances.find(child); c != w.appearances.end())
-                                        note(c->second.fields, c->second.fields.iconResID, f.name + " (overlay)");
-                        }
-                        QString detail;
-                        int shown = 0;
-                        for (const auto& [rid, u] : users) {
-                            if (shown++ == 12) break;
-                            detail += QStringLiteral("%1id=%2 ord=%3 x%4 '%5'")
-                                          .arg(detail.isEmpty() ? "" : "; ")
-                                          .arg(rid, 8, 16, QLatin1Char('0'))
-                                          .arg(ordinalOf[rid])
-                                          .arg(u.second)
-                                          .arg(QString::fromStdString(u.first).left(32));
-                        }
-                        missingDetail = detail.isEmpty() ? QStringLiteral("none used by an atom in the world") : detail;
-                    }
-                    if (mapMissingResources.empty()) missingDetail.clear();
-                    d.missingDetail = missingDetail;
-                    shell::mapdiag::worker(d);
-                }
                 if (changed) {
                     lastMapFrame = map;
                     lastSprites = sprites;
                     if (mapMailbox_) {
                         if (mapMailbox_->publish(map.image, map.source, compositionStart, shell::MapMetrics::nowNs(),
                                                  map.geometry, sprites)) {
-#ifdef Q_OS_ANDROID
-                            androidTraceMapEmit("main-map");
-#endif
                             emit mapFrameAvailable();
                         }
                         if (atomTrace) {
@@ -1615,9 +1443,6 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                         state->last = frame;
                         if (route.mailbox->publish(frame.terrain.image, frame.terrain.source, namedStart, namedEnd,
                                                    frame.terrain.geometry, frame.sprites)) {
-#ifdef Q_OS_ANDROID
-                            androidTraceMapEmit("named-map");
-#endif
                             emit mapFrameAvailable();
                         }
                     }
@@ -1669,13 +1494,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         // Tell the GUI once when the skin (SkinText, or the .dmf resource SkinResource names) has loaded.
         if (feed.counters().skinLoads != skinLoadsSeen) {
             skinLoadsSeen = feed.counters().skinLoads;
-#ifdef Q_OS_ANDROID
-            fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker: emit skinLoaded enter"));
-#endif
             emit skinLoaded();
-#ifdef Q_OS_ANDROID
-            fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker: emit skinLoaded exit"));
-#endif
         }
         syncBrowseNames();
         if (QString n = QString::fromStdString(w.name); n != lastName) {
@@ -1691,16 +1510,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
             log("window icon \"" + io.value + "\" -> " +
                 (!io.bytes.empty() ? std::to_string(io.bytes.size()) + " bytes"
                                    : std::string(io.none ? "none" : "not here yet")));
-#ifdef Q_OS_ANDROID
-            fugue::app::androidDiagCheckpoint(
-                QStringLiteral("[android] worker: emit windowIcon enter name=%1 bytes=%2")
-                    .arg(QString::fromStdString(io.name).left(80))
-                    .arg(static_cast<qulonglong>(io.bytes.size())));
-#endif
             emit windowIcon(QString::fromStdString(io.name), QByteArray(io.bytes.data(), int(io.bytes.size())));
-#ifdef Q_OS_ANDROID
-            fugue::app::androidDiagCheckpoint(QStringLiteral("[android] worker: emit windowIcon exit"));
-#endif
         }
         s.resources().prioritize(icon.takeWanted());
 

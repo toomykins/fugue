@@ -1,5 +1,5 @@
 #include "shell/browserpane.h"
-#include "pager/connectlink.h"
+#include "pager/redact.h"
 #include <QApplication>
 #include <QDesktopServices>
 #include <QFrame>

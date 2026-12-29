@@ -175,36 +175,6 @@ private slots:
         QCOMPARE(srv.login2.seq, nextSeq(nextSeq(nextSeq(srv.seq0))));
     }
 
-    // A byond://host:port?token=x link: stock DreamSeeker puts "?token=x" in front of the credential, whose own leading
-    // 0x00 ends it (decrypted from a stock capture); only the first login carries it, not the one after a Reboot.
-    void connectParamsLeadTheFirstLoginOnly() {
-        QTemporaryDir td;
-        ScriptedServer srv;
-        SessionConfig cfg;
-        cfg.host = "127.0.0.1";
-        cfg.port = srv.port;
-        cfg.stateDir = td.path().toStdString();
-        cfg.humanPacing = false;
-        cfg.connectParams = "token=x&y=1";
-        Session s(cfg);
-        QCOMPARE(QString::fromStdString(s.connectAndLogin()), QString());
-        for (int i = 0; i < 50 && !s.stats().rebootRequested; i++) s.run(std::chrono::milliseconds(100));
-        QVERIFY(s.stats().rebootRequested);
-        QCOMPARE(QString::fromStdString(s.relogin()), QString());
-        s.close();
-        srv.th.join();
-        QVERIFY(srv.login1Ok);
-        QVERIFY(srv.login2Ok);
-        const std::string topic = "?token=x&y=1";
-        QVERIFY(srv.login1Plain.size() > topic.size());
-        QCOMPARE(QString::fromLatin1(reinterpret_cast<const char*>(srv.login1Plain.data()), int(topic.size())),
-                 QString::fromStdString(topic));
-        QCOMPARE(srv.login1Plain[topic.size()], uint8_t(0));  // the credential's leading 0x00 ends the topic
-        QCOMPARE(srv.login2Plain.size() + topic.size(), srv.login1Plain.size());
-        QCOMPARE(srv.login2Plain[0], uint8_t(0));  // no topic after the reboot: the body starts at that 0x00
-        QVERIFY(std::equal(srv.login2Plain.begin(), srv.login2Plain.begin() + 16, srv.login1Plain.begin() + long(topic.size())));
-    }
-
     void reconnectRules() {
         SessionEnding inWorld;
         inWorld.connected = inWorld.loggedIn = inWorld.accepted = true;

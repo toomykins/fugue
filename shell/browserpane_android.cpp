@@ -8,7 +8,7 @@
 // thread and are posted to the Qt GUI thread before touching any Qt object.
 #include "shell/browserpane.h"
 #if FUGUE_HTML_WEBVIEW
-#include "pager/connectlink.h"
+#include "pager/redact.h"
 #include <QApplication>
 #include <QColor>
 #include <QCoreApplication>

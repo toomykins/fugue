@@ -27,7 +27,6 @@
 #include "app/sessionworker.h"
 #include "shell/compactmode.h"
 #include "shell/gpubackend.h"
-#include "shell/mapdiag.h"
 #include "shell/browserpane.h"
 #include "shell/focusfilter.h"
 #include "shell/fugueicon.h"
@@ -81,7 +80,7 @@
 #include "pager/launch.h"
 #include "pager/target.h"
 #include "pager/worldlink.h"
-#include "pager/connectlink.h"
+#include "pager/redact.h"
 #include <QElapsedTimer>
 #include <map>
 #include <optional>
@@ -123,7 +122,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     QApplication app(argc, argv);
 #ifdef Q_OS_ANDROID
     fugue::app::androidLogFitScale();
-    fugue::app::androidWatchTopLevelWindows();
 #endif
     // Vulkan on Wayland presents without vsync: KWin releases a vsync (FIFO) present only every 50 ms while the screen is
     // captured or streamed, holding the window near 15 frames a second. Wayland compositors do not tear unless asked
@@ -419,9 +417,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
 #ifdef Q_OS_ANDROID
     fugue::app::androidDiagCheckpoint(QStringLiteral("[android] SkinWindow: constructing"));
 #endif
-    // Live-map diagnostics (shell/mapdiag.h): the last snapshot of this run is kept in the state directory.
-    fugue::shell::mapdiag::setPersistPath(
-        QString::fromStdString(cfg.stateDir.empty() ? fugue::net::defaultStateDir() : cfg.stateDir) + QStringLiteral("/mapdiag.txt"));
     // Compact mobile layout setting and the status pane state (shell/compactmode.h) live in the state directory.
     fugue::shell::compact::init(QString::fromStdString(cfg.stateDir.empty() ? fugue::net::defaultStateDir() : cfg.stateDir) +
                                 QStringLiteral("/settings.ini"));
@@ -650,9 +645,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         std::fprintf(stderr, "[app] %s\n",
                      err.isEmpty() ? "logged in" : ("LOGIN FAILED: " + err.toStdString()).c_str());
 #ifdef Q_OS_ANDROID
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] loggedIn signal err=%1").arg(err));
-        fugue::app::androidDiagSnapshotModules("after loggedIn");
-        fugue::app::androidDiagDumpMaps("logged in");
         if (!err.isEmpty()) {
             win.appendChat(QStringList{"<font color=\"red\">Connection failed: " + err.toHtmlEscaped() + "</font>"});
             QMessageBox::warning(&win, QStringLiteral("Connection failed"),
@@ -661,63 +653,29 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
 #endif
         if (!err.isEmpty()) QTimer::singleShot(0, &app, [&] { app.exit(3); });
     });
-    // The join a link started (a page's, or a pushed link()) could not connect.
-    QObject::connect(&worker, &SessionWorker::worldJoinFailed, &win, [&](const QString& hostPort, const QString& why) {
-        std::fprintf(stderr, "[app] world join to %s failed: %s\n", hostPort.toUtf8().constData(), why.toUtf8().constData());
-        // Never quits: the window stays with the error in chat, and .reconnect / Client > Reconnect stay available (as
-        // for a pushed link() that failed before). Only a failed FIRST login ends the app (loggedIn, above).
-        win.appendChat(QStringList{"<font color=\"red\">Connection to " + hostPort.toHtmlEscaped() + " failed: " +
-                                   why.toHtmlEscaped() + ". Use Reconnect to try again.</font>"});
-    });
 #ifdef Q_OS_ANDROID
-    quint64 androidChatSignalCount = 0;
-    quint64 androidMapFrameSignalCount = 0;
     QObject::connect(&worker, &SessionWorker::skinLoaded, &win, [&] {
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI skinLoaded enter"));
         fugue::shell::worldSkinLoaded(win, filt, skinSized);
         // Keep the window at QScreen::availableGeometry across world skin loads/rebuilds (worldSkinLoaded no longer
         // resizes to designSize on Android).
-        fugue::app::androidFillWindow(&win, "skinLoaded");
+        fugue::app::androidFillWindow(&win);
         std::fprintf(stderr, "[app] skin loaded (from world): %d controls\n%s", win.controlCount(),
                      win.describe().toUtf8().constData());
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI skinLoaded exit"));
     });
     QObject::connect(&worker, &SessionWorker::chatLines, &win, [&](const QStringList& html) {
-        ++androidChatSignalCount;
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI chatLines enter count=%1 lines=%2").arg(androidChatSignalCount).arg(html.size()));
         win.appendChat(html);
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI chatLines exit count=%1").arg(androidChatSignalCount));
     });
     // INFO control: tab, row and verb clicks are posted to the session thread.
     QObject::connect(&worker, &SessionWorker::statView, &win, [&](const fugue::shell::StatView& v) {
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI statView enter"));
         win.setStatView(v);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI statView exit"));
     });
     QObject::connect(&worker, &SessionWorker::mapViewSize, &win, [&](int columns, int rows) {
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI mapViewSize enter cols=%1 rows=%2").arg(columns).arg(rows));
         win.setMapViewSize(columns, rows);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI mapViewSize exit"));
     });
     QObject::connect(&worker, &SessionWorker::hoverName, &win, [&](const QString& name) {
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI hoverName enter name=%1").arg(name.left(60)));
         win.setHoverName(name);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI hoverName exit"));
     });
-    QObject::connect(&worker, &SessionWorker::mapFrameAvailable, &win, [&] {
-        ++androidMapFrameSignalCount;
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI mapFrameAvailable enter count=%1").arg(androidMapFrameSignalCount));
-        win.mapFrameAvailable();
-        if (androidMapFrameSignalCount == 1)
-            fugue::app::androidDiagSnapshotModules("after first mapFrameAvailable");
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI mapFrameAvailable exit count=%1").arg(androidMapFrameSignalCount));
-    });
+    QObject::connect(&worker, &SessionWorker::mapFrameAvailable, &win, &fugue::shell::SkinWindow::mapFrameAvailable);
 #else
     QObject::connect(&worker, &SessionWorker::skinLoaded, &win, [&] {
         fugue::shell::worldSkinLoaded(win, filt, skinSized);
@@ -736,12 +694,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     QObject::connect(&win, &fugue::shell::SkinWindow::mapMenuPicked, &win,
                      [&](quint64 token, int index) { worker.postMapMenuPick(token, index); });
 #ifdef Q_OS_ANDROID
-    QObject::connect(&worker, &SessionWorker::mapMenuReady, &win, [&](const fugue::shell::MapMenu& menu) {
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI mapMenuReady enter token=%1 items=%2").arg(menu.token).arg(menu.items.size()));
-        win.showMapMenu(menu);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI mapMenuReady exit"));
-    });
+    QObject::connect(&worker, &SessionWorker::mapMenuReady, &win, &fugue::shell::SkinWindow::showMapMenu);
 #else
     QObject::connect(&worker, &SessionWorker::mapMenuReady, &win, &fugue::shell::SkinWindow::showMapMenu);
 #endif
@@ -799,7 +752,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     QObject::connect(&prompts, &fugue::shell::PromptHost::argNone, &win, [&](quint32 id) { worker.postArgNone(id); });
     QObject::connect(&worker, &SessionWorker::browseHtml, &win, &fugue::shell::SkinWindow::showBrowse);
     QObject::connect(&worker, &SessionWorker::browseClosed, &win, &fugue::shell::SkinWindow::closeBrowse);
-    QObject::connect(&worker, &SessionWorker::worldJoining, &win, &fugue::shell::SkinWindow::closeAllPopups);
     QObject::connect(&worker, &SessionWorker::outputFile, &win, &fugue::shell::SkinWindow::showOutputFile);
     QObject::connect(&worker, &SessionWorker::pageCall, &win, &fugue::shell::SkinWindow::pageCall);
     QObject::connect(&worker, &SessionWorker::clientScript, &win, [&](const QString& script) {
@@ -817,42 +769,12 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     });
     // Window icon: the world's, else Fugue's (skin/winicon.h).
 #ifdef Q_OS_ANDROID
-    QObject::connect(&worker, &SessionWorker::windowIcon, &win, [&](const QString& name, const QByteArray& bytes) {
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI windowIcon enter name=%1 bytes=%2").arg(name.left(80)).arg(bytes.size()));
-        win.setSkinIcon(name, bytes);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI windowIcon exit"));
-    });
+    QObject::connect(&worker, &SessionWorker::windowIcon, &win, &fugue::shell::SkinWindow::setSkinIcon);
 #else
     QObject::connect(&worker, &SessionWorker::windowIcon, &win, &fugue::shell::SkinWindow::setSkinIcon);
 #endif
     win.setSpaceCompleter([&](const QString& line, QString& out) { return worker.spaceCompletion(line, out); });
-    // A page that links to another world and then sends `.quit` (NSV13's redirect popup) is closing its old session, not
-    // asking the app to end: on Android the link joins in this window, so that one quit is consumed. Anything else quits.
-    QElapsedTimer redirectClock;
-    redirectClock.start();
-    fugue::pager::RedirectQuitGuard redirectGuard;
-    bool commandFromPage = false;
-    fugue::pager::RedirectLimiter redirectLimiter;  // at most 5 followed world links a minute
-    std::string lastJoinKey;                        // the last followed link (address + params), for the repeat check
-    qint64 lastJoinAt = 0;
-    QString lastPageSource;                          // the page that sent the world link / command being handled
-    std::map<QString, quint64> pageGeneration;       // page (window) name -> the session generation its content came from
-    QObject::connect(&win, &fugue::shell::SkinWindow::pageSource, &win, [&](const QString& page) { lastPageSource = page; });
-    QObject::connect(&worker, &SessionWorker::browseHtml, &win,
-                     [&](const QString& name, const QString&, const QString&, quint64) {
-                         pageGeneration[name] = worker.sessionGeneration();
-                     });
-    QObject::connect(&win, &fugue::shell::SkinWindow::pageCommand, &win, [&](const QString&) { commandFromPage = true; });
     QObject::connect(&win, &fugue::shell::SkinWindow::commandEntered, &win, [&](const QString& t) {
-        const bool fromPage = std::exchange(commandFromPage, false);
-        const QString src = lastPageSource;
-        if (redirectGuard.consumeQuit(redirectClock.elapsed(), fromPage, t.toStdString(), src.toStdString(),
-                                      pageGeneration.count(src) ? pageGeneration[src] : 0)) {
-            std::fprintf(stderr, "[app] INPUT \"%s\" from a page right after a world link: consumed by the redirect\n",
-                         t.toUtf8().constData());
-            return;
-        }
         std::fprintf(stderr, "[app] INPUT \"%s\"\n", t.toUtf8().constData());
         if (!t.trimmed().isEmpty()) routeAndRun(t.toStdString(), "", false, false, true);
     });
@@ -868,57 +790,12 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
                          .constData());
         worker.postTopic(QString::fromUtf8(u.toEncoded()));  // raw encoding: toString() would decode %20 and friends
     });
-    // A link() the world pushes joins the target in this window (SessionWorker). A clicked one opens a second client, as
-    // stock DreamSeeker does; a page can click without the player, so one window opens at most one more, and that one
-    // opens none.
+    // A link() the world pushes joins in this window; a clicked one opens a second desktop client.
     const std::string argv0 = argv[0];
     gLinkSpawned = qEnvironmentVariableIsSet("FUGUE_LINK_CLIENT");
     auto followWorld = [&](const QString& url) {
-        const std::string shown = fugue::pager::redactSecretParams(url.toStdString()).substr(0, 200);
-        // Android cannot open a second client (one process, one activity): the link joins in this window, as a link() the
-        // world pushes does (SessionWorker), carrying its query as the new Login's connect topic. The page's `.quit` that
-        // follows is consumed (RedirectQuitGuard, above). The desktop keeps its second client; FUGUE_WORLD_LINK_INPLACE
-        // (a dev build only) gives it Android's behaviour for tests.
-#ifdef Q_OS_ANDROID
-        const bool joinHere = true;
-#elif defined(FUGUE_RELEASE)
-        const bool joinHere = false;
-#else
-        const bool joinHere = qEnvironmentVariableIsSet("FUGUE_WORLD_LINK_INPLACE");
-#endif
-        if (joinHere) {
-            std::string why;
-            auto link = fugue::pager::parseConnectLink(url.toStdString(), &why);
-            if (!link) {
-                std::fprintf(stderr, "[app] world link %s: %s\n", shown.c_str(), why.c_str());
-                win.appendChat(QStringList{"<font color=\"red\">" +
-                                           ("Link not followed: " + QString::fromStdString(why)).toHtmlEscaped() +
-                                           "</font>"});
-                return;
-            }
-            std::fprintf(stderr, "[app] world redirect -> %s (params %s)\n", link->hostPort.c_str(),
-                         link->params.empty() ? "none" : "redacted");
-            // The same link again right after it was followed (a page that fires it twice, or a leftover page of the old
-            // session that still runs): one join. A join in flight must not be cut by its own repeat.
-            const std::string joinKey = link->hostPort + "?" + link->params;
-            if (joinKey == lastJoinKey && redirectClock.elapsed() - lastJoinAt < 10000) {
-                std::fprintf(stderr, "[app] world link to %s repeated within 10 s: ignored (the join is under way)\n",
-                             link->hostPort.c_str());
-                return;
-            }
-            if (!redirectLimiter.allow(redirectClock.elapsed())) {
-                std::fprintf(stderr, "[app] world link refused: more than %d followed in a minute\n", fugue::pager::RedirectLimiter::kMax);
-                win.appendChat(QStringList{"<font color=\"red\">Link not followed: too many world links in a minute.</font>"});
-                return;
-            }
-            redirectGuard.worldLinkFollowed(redirectClock.elapsed(), lastPageSource.toStdString(),
-                                            pageGeneration.count(lastPageSource) ? pageGeneration[lastPageSource] : 0);
-            lastJoinKey = joinKey;
-            lastJoinAt = redirectClock.elapsed();
-            worker.requestWorldJoin(link->hostPort, link->params);
-            return;
-        }
 #ifndef Q_OS_ANDROID
+        const std::string shown = fugue::pager::redactSecretParams(url.toStdString()).substr(0, 200);
         std::string why;
         auto args = fugue::pager::worldLinkArgs(preQtArgs, hostTaken, asDreamSeeker, url.toStdString(), &why);
         std::fprintf(stderr, "[app] world link %s: %s\n", shown.c_str(),
@@ -937,16 +814,15 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         gLinkSpawned = true;
         if (!fugue::pager::runSelf(argv0, *args, true, &why, {"FUGUE_LINK_CLIENT=1"}))
             std::fprintf(stderr, "[app] %s\n", why.c_str());
+#else
+        Q_UNUSED(url);
 #endif
     };
     // The player's per-server macro list follows the window to a linked server, and stays across a link to the same one.
     fugue::shell::ServerKey serverKey(QString::fromStdString(cfg.host), cfg.port);
 #ifdef Q_OS_ANDROID
     QObject::connect(&worker, &SessionWorker::worldAddress, &win, [&](const QString& host, quint16 port) {
-        fugue::app::androidDiagCheckpoint(
-            QStringLiteral("[android] GUI worldAddress enter host=%1 port=%2").arg(host).arg(port));
         serverKey.moved(host, port);
-        fugue::app::androidDiagCheckpoint(QStringLiteral("[android] GUI worldAddress exit"));
     });
 #else
     QObject::connect(&worker, &SessionWorker::worldAddress, &serverKey, &fugue::shell::ServerKey::moved);
@@ -1027,7 +903,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     // hidden, cutout shortEdges, geometry = whole display) on every show/raise of such a window and showNormal (bars
     // back, cutout NEVER) otherwise - see androidFillWindow. The Java reasserts stay as belt and braces.
     win.showFullScreen();
-    fugue::app::androidFillWindow(&win, "shown");
+    fugue::app::androidFillWindow(&win);
     fugue::app::androidWatchIme(&win);
     fugue::app::androidKeepFullscreen(&win);
     fugue::app::androidBackSetGameWindow(&win);  // Back now asks "Disconnect and quit?" instead of finishing the activity
@@ -1038,7 +914,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
 #endif
 #ifdef Q_OS_ANDROID
     fugue::app::androidDiagCheckpoint(QStringLiteral("[android] SkinWindow: shown; starting SessionWorker"));
-    fugue::app::androidDiagSnapshotModules("after SkinWindow shown");
 #endif
     worker.start();
 #ifdef Q_OS_ANDROID

@@ -54,16 +54,6 @@ QString jstringToQString(JNIEnv* env, jstring s) {
     return out;
 }
 
-QString directionName(int bit) {
-    switch (bit) {
-        case gamepad::Up: return QStringLiteral("up");
-        case gamepad::Down: return QStringLiteral("down");
-        case gamepad::Left: return QStringLiteral("left");
-        case gamepad::Right: return QStringLiteral("right");
-        default: return QStringLiteral("?");
-    }
-}
-
 int qtKeyForDirection(int bit) {
     switch (bit) {
         case gamepad::Up: return Qt::Key_Up;
@@ -88,18 +78,6 @@ int directionBitsForKeyCode(int keyCode) {
     }
 }
 
-QString buttonName(int keyCode) {
-    switch (keyCode) {
-        case AKEYCODE_BUTTON_A: return QStringLiteral("A");
-        case AKEYCODE_BUTTON_B: return QStringLiteral("B");
-        case AKEYCODE_BUTTON_X: return QStringLiteral("X");
-        case AKEYCODE_BUTTON_Y: return QStringLiteral("Y");
-        case AKEYCODE_BUTTON_START: return QStringLiteral("START");
-        case AKEYCODE_BUTTON_SELECT: return QStringLiteral("SELECT");
-        default: return QStringLiteral("?");
-    }
-}
-
 bool isMappedButton(int keyCode) {
     return keyCode == AKEYCODE_BUTTON_A || keyCode == AKEYCODE_BUTTON_B || keyCode == AKEYCODE_BUTTON_X ||
            keyCode == AKEYCODE_BUTTON_Y || keyCode == AKEYCODE_BUTTON_START || keyCode == AKEYCODE_BUTTON_SELECT;
@@ -113,7 +91,7 @@ public:
         clock_.start();
         if (qApp) {
             QObject::connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState s) {
-                if (s != Qt::ApplicationActive) releaseAll("app inactive");
+                if (s != Qt::ApplicationActive) releaseAll();
             });
         }
     }
@@ -124,40 +102,28 @@ public:
     }
 
     void stop() {
-        releaseAll("stop");
+        releaseAll();
         QJniObject::callStaticMethod<void>(kJavaClass, "stop", "()V");
     }
 
-    void onConnected(int deviceId, const QString& name) {
+    void onConnected(int deviceId) {
         if (connected_.contains(deviceId)) return;
         connected_.append(deviceId);
-        names_.insert(deviceId, name);
-        logGamepad(QStringLiteral("connected name=%1 id=%2").arg(name).arg(deviceId));
         if (activeDevice_ < 0) {
             activeDevice_ = deviceId;
-            logGamepad(QStringLiteral("active id=%1 name=%2 (first connected)").arg(deviceId).arg(name));
         }
     }
 
     void onDisconnected(int deviceId) {
-        const QString name = names_.take(deviceId);
         const bool wasConnected = connected_.removeAll(deviceId) > 0;
         if (!wasConnected) return;
         const bool wasActive = activeDevice_ == deviceId;
         if (wasActive) {
-            releaseAll("disconnect");
+            releaseAll();
             activeDevice_ = -1;
         }
-        logGamepad(QStringLiteral("disconnected name=%1 id=%2 active=%3 released=%4")
-                       .arg(name.isEmpty() ? QStringLiteral("unknown") : name)
-                       .arg(deviceId)
-                       .arg(wasActive ? 1 : 0)
-                       .arg(wasActive ? 1 : 0));
         if (wasActive && !connected_.isEmpty()) {
             activeDevice_ = connected_.first();
-            logGamepad(QStringLiteral("active id=%1 name=%2 (promoted after disconnect)")
-                           .arg(activeDevice_)
-                           .arg(names_.value(activeDevice_, QStringLiteral("unknown"))));
         }
     }
 
@@ -181,7 +147,6 @@ public:
             pressButton(keyCode);
         } else {
             if (!heldButtons_.remove(keyCode)) return;
-            logGamepad(QStringLiteral("button %1 up").arg(buttonName(keyCode)));
         }
     }
 
@@ -220,7 +185,6 @@ private:
     }
 
     void emitDirection(int bit, bool pressed) {
-        logGamepad(QStringLiteral("direction %1 %2").arg(directionName(bit)).arg(pressed ? "down" : "up"));
         if (!filter_) return;
         const int key = qtKeyForDirection(bit);
         if (!key) return;
@@ -231,29 +195,22 @@ private:
     }
 
     void pressButton(int keyCode) {
-        const QString name = buttonName(keyCode);
         switch (keyCode) {
             case AKEYCODE_BUTTON_A:
-                logGamepad(QStringLiteral("button %1 down -> left click").arg(name));
-                clickMap(Qt::LeftButton, name);
+                clickMap(Qt::LeftButton);
                 break;
             case AKEYCODE_BUTTON_B:
-                logGamepad(QStringLiteral("button %1 down -> right click").arg(name));
-                clickMap(Qt::RightButton, name);
+                clickMap(Qt::RightButton);
                 break;
             case AKEYCODE_BUTTON_X:
-                logGamepad(QStringLiteral("button %1 down -> middle click").arg(name));
-                clickMap(Qt::MiddleButton, name);
+                clickMap(Qt::MiddleButton);
                 break;
             case AKEYCODE_BUTTON_Y:
-                logGamepad(QStringLiteral("button %1 down (unbound)").arg(name));
                 break;
             case AKEYCODE_BUTTON_START:
-                logGamepad(QStringLiteral("button %1 down -> toggle client menu").arg(name));
                 if (window_) window_->toggleClientMenu();
                 break;
             case AKEYCODE_BUTTON_SELECT:
-                logGamepad(QStringLiteral("button %1 down (unbound)").arg(name));
                 break;
             default:
                 break;
@@ -278,40 +235,26 @@ private:
         return QPointF(map->rect().center());
     }
 
-    void clickMap(Qt::MouseButton button, const QString& name) {
+    void clickMap(Qt::MouseButton button) {
         shell::MapWidget* map = defaultMap();
         if (!map) {
-            logGamepad(QStringLiteral("button %1 click skipped (no map)").arg(name));
             return;
         }
         const QPointF local = mapCenter(map);
-        const bool ok = map->clickAt(local, button, Qt::NoModifier);
-        logGamepad(QStringLiteral("button %1 click x=%2 y=%3 ok=%4")
-                       .arg(name)
-                       .arg(qRound(local.x()))
-                       .arg(qRound(local.y()))
-                       .arg(ok ? 1 : 0));
+        map->clickAt(local, button, Qt::NoModifier);
     }
 
     void zoomMap(int notch) {
         shell::MapWidget* map = defaultMap();
         if (!map) {
-            logGamepad(QStringLiteral("zoom notch=%1 skipped (no map)").arg(notch));
             return;
         }
         const QPointF local = mapCenter(map);
-        const bool ok = map->wheelAt(local, notch, Qt::NoModifier);
-        logGamepad(QStringLiteral("zoom notch=%1 dy=%2 x=%3 y=%4 ok=%5")
-                       .arg(notch)
-                       .arg(notch * 120)
-                       .arg(qRound(local.x()))
-                       .arg(qRound(local.y()))
-                       .arg(ok ? 1 : 0));
+        map->wheelAt(local, notch, Qt::NoModifier);
     }
 
-    void releaseAll(const char* why) {
+    void releaseAll() {
         const int dirs = heldDirBits_;
-        const int buttons = heldButtons_.size();
         if (dirs || stickBits_ || hatBits_ || !heldDirectionKeys_.isEmpty()) {
             heldDirectionKeys_.clear();
             hatBits_ = 0;
@@ -320,13 +263,11 @@ private:
         }
         heldButtons_.clear();
         zoom_.reset();
-        logGamepad(QStringLiteral("release all reason=%1 directions=%2 buttons=%3").arg(QString::fromLatin1(why)).arg(dirs).arg(buttons));
     }
 
     shell::FocusFilter* filter_ = nullptr;
     shell::SkinWindow* window_ = nullptr;
     QList<int> connected_;
-    QHash<int, QString> names_;
     int activeDevice_ = -1;
     QSet<int> heldDirectionKeys_;
     QSet<int> heldButtons_;
@@ -356,9 +297,8 @@ jboolean JNICALL jniHasOpenPopup(JNIEnv*, jclass) { return shell::androidHasOpen
 // Android UI thread: only decides and queues. The close itself (closedByPlayer -> on-close) runs on the Qt GUI thread.
 jboolean JNICALL jniBackPressed(JNIEnv*, jclass) { return androidBackHandle() ? JNI_TRUE : JNI_FALSE; }
 
-void JNICALL jniConnected(JNIEnv* env, jclass, jint deviceId, jstring name) {
-    const QString n = jstringToQString(env, name);
-    postToGamepad([deviceId, n](AndroidGamepad* g) { g->onConnected(int(deviceId), n); });
+void JNICALL jniConnected(JNIEnv*, jclass, jint deviceId, jstring) {
+    postToGamepad([deviceId](AndroidGamepad* g) { g->onConnected(int(deviceId)); });
 }
 
 void JNICALL jniDisconnected(JNIEnv*, jclass, jint deviceId) {

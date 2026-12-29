@@ -47,7 +47,7 @@ public:
         uint64_t candidatePasses = 0, reachablePasses = 0;
         QSize sourceSize;
         double prepareMs = 0;
-        // Whole-run draw-side failures (map diagnostics, shell/mapdiag.h). A sprite whose resource fails is skipped, the
+        // Whole-run draw-side failures. A sprite whose resource fails is skipped, the
         // rest still draw: say which resource failed.
         uint64_t spritesSkipped = 0, textureFailures = 0, pipelineFailures = 0, bindingFailures = 0, surfaceFailures = 0;
         uint64_t texturesLive = 0, textureBytes = 0;

@@ -1,5 +1,5 @@
 #include "shell/browsehost.h"
-#include "pager/connectlink.h"
+#include "pager/redact.h"
 #include <QCloseEvent>
 #include <QMoveEvent>
 #include <QShowEvent>
@@ -475,7 +475,7 @@ QList<QPointer<BrowseHost>>& androidHosts() {
 #endif
 
 #define LOGB(...) std::fprintf(stderr, "[browse] " __VA_ARGS__)
-// A URL for a log line: a world link's query and secret-named parameters hidden (pager/connectlink.h), before any cut.
+// A URL for a log line: secret parameters are hidden before any cut.
 static QString logSafeUrl(const QString& url) {
     return QString::fromStdString(fugue::pager::redactSecretParams(url.toStdString()));
 }
@@ -1293,7 +1293,6 @@ QString BrowseHost::applyWinset(BrowserPane* from, const model::ByondUrl& u) {
         }
         if (prop == "command") {
             LOGB("winset command=%s\n", v.left(120).toUtf8().constData());
-            emit pageSource(from ? from->name : QString());
             emit commandRequested(v);
             continue;
         }
@@ -1410,7 +1409,6 @@ QString BrowseHost::handleCall(BrowserPane* from, const model::ByondUrl& u) {
         js = jsCallback(cb, ret);
     } else if (u.path.find_first_of(".:") != std::string::npos) {
         LOGB("page link to another world: %s\n", pager::redactSecretParams(u.raw).substr(0, 200).c_str());
-        emit pageSource(from ? from->name : QString());
         emit worldLink(QString::fromStdString(u.raw));
     } else {
         QString sig = QString::fromStdString(u.path);
