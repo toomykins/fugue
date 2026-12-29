@@ -23,7 +23,6 @@ issue.
 * Licence: dual-licensed, your choice of public domain (Unlicense) or MIT No Attribution. The full text of both is at
   the end of `dr_mp3.h`; Copyright 2023 David Reid.
 
-
 ### Bitmap-font advance widths, derived from Wine's fonts
 
 * Owner: the Wine project. Licence: LGPL-2.1-or-later.
