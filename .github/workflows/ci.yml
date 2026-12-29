@@ -86,10 +86,6 @@ jobs:
           cmake --install build --prefix "$PWD/build/macos"
           build/macos/Fugue.app/Contents/MacOS/Fugue --version
           codesign --verify --deep --strict build/macos/Fugue.app
-          # The MIDI soundfont and its licence texts ride in the bundle (app/CMakeLists.txt, MACOSX_PACKAGE_LOCATION); the app looks for them there.
-          for f in fugue-gm.sf3 FluidR3Mono_License.md NOTICE.txt TinySoundFont-LICENSE.txt TinyMidiLoader-LICENSE.txt; do
-            test -f "build/macos/Fugue.app/Contents/Resources/midi/$f" || { echo "missing Contents/Resources/midi/$f in the bundle"; exit 1; }
-          done
           case "$(uname -m)" in arm64) cpu=apple-silicon ;; *) cpu=intel ;; esac
           ditto -c -k --sequesterRsrc --keepParent build/macos/Fugue.app "Fugue-macos-$cpu.zip"
       - uses: actions/upload-artifact@v4
@@ -174,9 +170,6 @@ jobs:
           $env:PATH = "$env:SystemRoot/system32;$env:SystemRoot"
           & ./dist/bin/fugue-qt.exe --version
           if ($LASTEXITCODE -ne 0) { throw "Deployed application failed" }
-          foreach ($f in 'fugue-gm.sf3','FluidR3Mono_License.md','NOTICE.txt','TinySoundFont-LICENSE.txt','TinyMidiLoader-LICENSE.txt') {
-            if (-not (Test-Path "dist/bin/midi/$f")) { throw "missing bin/midi/$f in the package" }
-          }
       - uses: actions/upload-artifact@v4
         with:
           name: fugue-windows-x64

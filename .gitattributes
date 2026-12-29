@@ -11,7 +11,3 @@ tests/data/**/res/* binary
 *.jpg -text
 *.dmi -text
 *.ico -text
-# Soundfonts and MIDI files are binary.
-*.sf2 binary
-*.sf3 binary
-*.mid binary

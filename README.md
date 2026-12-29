@@ -33,21 +33,11 @@ Download the latest build from the [releases page](https://github.com/toomykins/
 
 ### Android (experimental)
 
-Fugue also runs on Android phones and tablets (arm64, Android 9 or newer). This port is **unofficial and experimental**: expect
-rough edges, and do not rely on it for anything important. It is a sideloaded APK, not distributed through a store.
+This port is **experimental**, supports arm64 devices running Android 9 or newer, and has no official release builds. Build it
+yourself using [the Android instructions in docs/BUILDING.md](docs/BUILDING.md#android-arm64-experimental).
 
-* **Install:** download `Fugue-android-arm64-<version>.apk` from the Releases page of this repository (pre-releases are marked as
-  such), allow installs from unknown sources for your browser or file manager, and open the APK. Uninstall any earlier test
-  build first: the release is signed with a different key, so Android will not update over it. The signing certificate's
-  SHA-256 fingerprint is printed in each release's notes; check it with `apksigner verify --print-certs`.
-* **Features:** touch controls for the map, gamepad support (Android input devices), native WebView panes for chat and
-  HTML/tgui/NanoUI windows (shown as in-client sheets with a close button, Back and Escape), fullscreen immersive display,
-  and BYOND sign-in with the same hub flow as the desktop client.
-* **Known limits:** no audio yet; Escape only works with a hardware keyboard (use the sheet's close button or Back
-  otherwise); a byond:// link to another world (a server's redirect page) reconnects in the same window, with the link's `?token=...` passed to the new world, and the page's `.quit` that follows is consumed; find-in-page is a stub. Logs, with account names and
-  session secrets redacted, are under Logs, then Copy, on the start screen: please attach them to bug reports.
-* **Build it yourself:** see [Android in docs/BUILDING.md](docs/BUILDING.md#android-arm64-experimental). Release signing
-  uses a private keystore that is not part of this repository.
+It includes touch controls, gamepad support, native WebView panes, fullscreen display, BYOND sign-in, and audio playback.
+Known limits include incomplete BYOND input/UI parity; G3 world screens are placeholders, and find-in-page is a stub.
 
 ### Build from source
 
