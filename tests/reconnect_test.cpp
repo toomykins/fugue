@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include "tests/testmain.h"
+#include <ctime>
 #include <thread>
 #include "net/cipher.h"
 #include "net/handshake.h"
@@ -124,6 +125,15 @@ struct ScriptedServer {
 class ReconnectTest : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase() {
+        qputenv("TZ", "XXX-5:45");  // UTC+5.75
+#ifdef _WIN32
+        _tzset();
+#else
+        tzset();
+#endif
+    }
+
     void probeIsAnsweredAndRebootLogsInAgainOnTheSameConnection() {
         QTemporaryDir td;
         ScriptedServer srv;
@@ -156,8 +166,8 @@ private slots:
         QCOMPARE(le32(&b[0]), 516u);
         QCOMPARE(le32(&b[4]), 276u);
         QCOMPARE(uint16_t(b[12] | (b[13] << 8)), uint16_t(0x0694));
-        QCOMPARE(le32(&b[14]), 0u);
-        QCOMPARE(uint16_t(b[18] | (b[19] << 8)), uint16_t(0x4000));
+        QCOMPARE(uint16_t(b[14] | (b[15] << 8)), uint16_t(0));
+        QCOMPARE(le32(&b[16]), 0x40b80000u);  // UTC+5.75
         QVERIFY2(srv.login2Ok, "the login after the reboot did not decrypt under the new key");
         QCOMPARE(srv.login2.type, uint16_t(C2S::Login));
         QCOMPARE(srv.login2.seq, nextSeq(nextSeq(nextSeq(srv.seq0))));

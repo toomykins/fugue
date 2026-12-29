@@ -85,7 +85,8 @@ public:
     ~OggSource() override {
         if (v_) stb_vorbis_close(v_);
     }
-    bool ok() const { return v_ && channels_ > 0 && rate > 0; }
+    // The rate sets how much of the file one read decodes, so a nonsense one is refused.
+    bool ok() const { return v_ && channels_ > 0 && rate > 0 && rate <= 192000; }
     size_t pull(float* out, size_t frames) override {
         if (!ok()) return 0;
         // A corrupt page ends the stream (returns 0). Mono is asked for as one channel and spread to both, since asking for

@@ -15,6 +15,7 @@ tests/data/mp3/
 tests/audio_module_test.cpp
 tests/data/module/
 tests/audio_stream_test.cpp
+tests/audio_damaged_test.cpp
 tests/data/ogg/
 tests/platform_test.cpp
 tests/browsing_test.cpp
@@ -132,6 +133,10 @@ shell/tests/turfmap_test.cpp
 shell/tests/visanim_test.cpp
 shell/tests/viscontents_test.cpp
 shell/tests/vismaterialfixture.h
+shell/tests/gamepadfixture.h
+shell/tests/gamepadmap_test.cpp
+shell/tests/gamepadrouter_test.cpp
+shell/tests/sdlgamepad_test.cpp
 tests/appearancejson.h
 tests/appgc_test.cpp
 tests/child_sizing_test.cpp

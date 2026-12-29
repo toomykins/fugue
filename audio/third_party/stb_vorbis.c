@@ -784,6 +784,7 @@ typedef struct
 
 struct stb_vorbis
 {
+   void *temp_live[8];  // Fugue: setup_temp_malloc blocks not freed yet, for a setup that fails
   // user-accessible info
    unsigned int sample_rate;
    int channels;
@@ -947,9 +948,15 @@ static void *make_block_array(void *mem, int count, int size)
    return p;
 }
 
-static void *setup_malloc(vorb *f, int sz)
+// Fugue: sizes come from the file. The size is not cut to an int, a setup past the cap fails, and the memory is zeroed, so
+// that vorbis_deinit after a failed setup frees no garbage.
+#define SETUP_MEMORY_CAP  (64u << 20)
+
+static void *setup_malloc(vorb *f, size_t want)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (want > SETUP_MEMORY_CAP || f->setup_memory_required + want > SETUP_MEMORY_CAP) return NULL;
+   sz = ((int) want+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    f->setup_memory_required += sz;
    if (f->alloc.alloc_buffer) {
       void *p = (char *) f->alloc.alloc_buffer + f->setup_offset;
@@ -957,7 +964,7 @@ static void *setup_malloc(vorb *f, int sz)
       f->setup_offset += sz;
       return p;
    }
-   return sz ? malloc(sz) : NULL;
+   return sz ? calloc(1, sz) : NULL;
 }
 
 static void setup_free(vorb *f, void *p)
@@ -966,15 +973,23 @@ static void setup_free(vorb *f, void *p)
    free(p);
 }
 
-static void *setup_temp_malloc(vorb *f, int sz)
+static void *setup_temp_malloc(vorb *f, size_t want)
 {
-   sz = (sz+7) & ~7; // round up to nearest 8 for alignment of future allocs.
+   int sz;
+   if (want > SETUP_MEMORY_CAP) return NULL;
+   sz = ((int) want+7) & ~7; // round up to nearest 8 for alignment of future allocs.
    if (f->alloc.alloc_buffer) {
       if (f->temp_offset - sz < f->setup_offset) return NULL;
       f->temp_offset -= sz;
       return (char *) f->alloc.alloc_buffer + f->temp_offset;
    }
-   return malloc(sz);
+   {
+      void *p = calloc(1, sz ? sz : 8);
+      int i;
+      for (i=0; p && i < 8; ++i)
+         if (!f->temp_live[i]) { f->temp_live[i] = p; break; }
+      return p;
+   }
 }
 
 static void setup_temp_free(vorb *f, void *p, int sz)
@@ -982,6 +997,11 @@ static void setup_temp_free(vorb *f, void *p, int sz)
    if (f->alloc.alloc_buffer) {
       f->temp_offset += (sz+7)&~7;
       return;
+   }
+   {
+      int i;
+      for (i=0; p && i < 8; ++i)
+         if (f->temp_live[i] == p) f->temp_live[i] = NULL;
    }
    free(p);
 }
@@ -3650,10 +3670,13 @@ static int start_decoder(vorb *f)
    if (!vorbis_validate(header))                    return error(f, VORBIS_invalid_setup);
    //file vendor
    len = get32_packet(f);
+   if (len < 0 || len >= (int) SETUP_MEMORY_CAP)    return error(f, VORBIS_invalid_setup);
    f->vendor = (char*)setup_malloc(f, sizeof(char) * (len+1));
    if (f->vendor == NULL)                           return error(f, VORBIS_outofmem);
    for(i=0; i < len; ++i) {
-      f->vendor[i] = get8_packet(f);
+      int c = get8_packet(f);
+      if (c == EOP)                                 return error(f, VORBIS_invalid_setup);
+      f->vendor[i] = c;
    }
    f->vendor[len] = (char)'\0';
    //user comments
@@ -3662,16 +3685,22 @@ static int start_decoder(vorb *f)
    if (f->comment_list_length > 0)
    {
       f->comment_list = (char**) setup_malloc(f, sizeof(char*) * (f->comment_list_length));
-      if (f->comment_list == NULL)                  return error(f, VORBIS_outofmem);
+      if (f->comment_list == NULL) {
+         f->comment_list_length = 0;
+         return error(f, VORBIS_outofmem);
+      }
    }
 
    for(i=0; i < f->comment_list_length; ++i) {
       len = get32_packet(f);
+      if (len < 0 || len >= (int) SETUP_MEMORY_CAP) return error(f, VORBIS_invalid_setup);
       f->comment_list[i] = (char*)setup_malloc(f, sizeof(char) * (len+1));
       if (f->comment_list[i] == NULL)               return error(f, VORBIS_outofmem);
 
       for(j=0; j < len; ++j) {
-         f->comment_list[i][j] = get8_packet(f);
+         int c = get8_packet(f);
+         if (c == EOP)                              return error(f, VORBIS_invalid_setup);
+         f->comment_list[i][j] = c;
       }
       f->comment_list[i][len] = (char)'\0';
    }
@@ -4233,6 +4262,8 @@ static void vorbis_deinit(stb_vorbis *p)
          Codebook *c = p->codebooks + i;
          setup_free(p, c->codeword_lengths);
          setup_free(p, c->multiplicands);
+         for (j=0; j < 8; ++j)
+            if (p->temp_live[j] == c->codewords) p->temp_live[j] = NULL;  // a sparse book's are temporary
          setup_free(p, c->codewords);
          setup_free(p, c->sorted_codewords);
          // c->sorted_values[-1] is the first entry in the array
@@ -4240,6 +4271,7 @@ static void vorbis_deinit(stb_vorbis *p)
       }
       setup_free(p, p->codebooks);
    }
+   for (i=0; i < 8; ++i) setup_free(p, p->temp_live[i]);
    setup_free(p, p->floor_config);
    setup_free(p, p->residue_config);
    if (p->mapping) {

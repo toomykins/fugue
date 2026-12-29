@@ -9,7 +9,7 @@ issue.
 
 ### stb_vorbis
 
-* Files: `audio/third_party/stb_vorbis.c` (unmodified), `audio/stb_vorbis_impl.cpp` (the one translation unit that
+* Files: `audio/third_party/stb_vorbis.c` (setup hardened against damaged files, marked "Fugue:"), `audio/stb_vorbis_impl.cpp` (the one translation unit that
   compiles it).
 * What: Ogg Vorbis decoder, v1.22 (Sean Barrett) (http://nothings.org/stb_vorbis/).
 * Author: Sean Barrett. Licence: dual-licensed, your choice of MIT or public domain (Unlicense). The full text of both is at the end of
@@ -18,7 +18,7 @@ issue.
 ### dr_mp3
 
 * Files: `audio/third_party/dr_mp3.h` (unmodified, v0.7.5 as of `mackron/dr_libs` commit `7f032b9`, 2026-11-18; no
-  tagged release is newer), compiled in `audio/mp3.cpp`.
+  tagged release is newer), compiled in `audio/dr_mp3_impl.cpp`.
 * What: MP3 decoder (David Reid), based on minimp3 by lieff and others (https://github.com/lieff/minimp3, CC0).
 * Licence: dual-licensed, your choice of public domain (Unlicense) or MIT No Attribution. The full text of both is at
   the end of `dr_mp3.h`; Copyright 2023 David Reid.

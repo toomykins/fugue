@@ -7,8 +7,8 @@
 #include "audio/mixer.h"
 
 using namespace fugue::audio;
-using fugue::ByteSpan;
 using fugue::Bytes;
+using fugue::ByteSpan;
 
 namespace {
 Bytes readData(const char* name) {
@@ -85,7 +85,8 @@ private slots:
         }
         auto loop = c->open(true);
         std::vector<float> buf(2 * 1000);
-        for (int i = 0; i < 4 * 90 * 48; i++) QVERIFY2(loop->read(48000, 1000, buf.data()) == 1000, "a looping stream never ends");
+        for (int i = 0; i < 4 * 90 * 48; i++)
+            QVERIFY2(loop->read(48000, 1000, buf.data()) == 1000, "a looping stream never ends");
     }
     void aShortFileIsStillDecodedWhole() {
         QVERIFY(!decode(span(readData("mp3/tone.mp3")))->streamed());
@@ -112,7 +113,8 @@ private slots:
         QVERIFY2(n >= 31 && n <= 35, qPrintable(QString::number(n)));  // 330 Hz in 0.1 s
         auto loop = st->open(true);
         std::vector<float> buf(2 * 1000);
-        for (int i = 0; i < 200; i++) QVERIFY2(loop->read(44100, 1000, buf.data()) == 1000, "a looping stream never ends");
+        for (int i = 0; i < 200; i++)
+            QVERIFY2(loop->read(44100, 1000, buf.data()) == 1000, "a looping stream never ends");
     }
     // sound.frequency means the same for a stream as for the PCM clip of the same file: pitch and length.
     void frequencyIsTheSameAsForAPcmClip() {
@@ -141,9 +143,13 @@ private slots:
                 i++;
             }
             const int a = crossings(out[0], 1000, 4000), b = crossings(out[1], 1000, 4000);
-            QVERIFY2(std::abs(a - b) <= 1 && a > 5, qPrintable(QString("freq %1: pcm %2, stream %3").arg(freq).arg(a).arg(b)));
+            QVERIFY2(std::abs(a - b) <= 1 && a > 5,
+                     qPrintable(QString("freq %1: pcm %2, stream %3").arg(freq).arg(a).arg(b)));
             QVERIFY2(std::abs(double(out[0].size() / 2) - double(out[1].size() / 2)) <= 960,
-                     qPrintable(QString("freq %1: pcm %2 frames, stream %3").arg(freq).arg(out[0].size() / 2).arg(out[1].size() / 2)));
+                     qPrintable(QString("freq %1: pcm %2 frames, stream %3")
+                                    .arg(freq)
+                                    .arg(out[0].size() / 2)
+                                    .arg(out[1].size() / 2)));
         }
     }
     // A voice over damaged data ends, with no more frames than the intact file gives, instead of looping or running on.

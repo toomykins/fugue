@@ -1048,10 +1048,8 @@ private slots:
         w.hudAppid.clear();
         QCOMPARE(draw().size(), 1);
     }
-    // /tg/-derived games set vis_flags = VIS_INHERIT_PLANE (0x10, wire var 0x2000) on every atom, plane masters
-    // included. It means nothing on a master, so it must not refuse one, with or without a filter. Any other bit still
-    // does, alone or combined with 0x10.
-    void masterWithInheritPlaneVisFlagIsNotRefused() {
+    // vis_flags (wire var 0x2000) mean nothing on a plane master, so none of them refuses one, with or without a filter.
+    void masterWithVisFlagsIsNotRefused() {
         auto w = world();
         shell::TurfMap terrain;
         shell::EntityMap scene;
@@ -1071,32 +1069,28 @@ private slots:
         };
         for (bool filtered : {false, true}) {
             const char* context = filtered ? "filtered" : "unfiltered";
-            const auto inherit = master("1000", filtered);
-            QVERIFY2(inherit.planeEffects, context);
-            QVERIFY2(inherit.planeEffects->supported, context);
-            QCOMPARE(inherit.planeEffects->filters.size(), filtered ? size_t(1) : size_t(0));
-            QCOMPARE(inherit.planeEffects->ignoredFilters, size_t(0));
-            for (const char* refused : {"2000", "3000"}) {  // 0x20 (VIS_INHERIT_ID) alone, and with 0x10
-                const auto other = master(refused, filtered);
-                QVERIFY(other.planeEffects);
-                QVERIFY(!other.planeEffects->supported);
+            for (const char* vis : {"0100", "0200", "0400", "0800", "1000", "2000", "4000", "8000", "ff00"}) {
+                const auto found = master(vis, filtered);
+                QVERIFY2(found.planeEffects, context);
+                QVERIFY2(found.planeEffects->supported, vis);
+                QCOMPARE(found.planeEffects->filters.size(), filtered ? size_t(1) : size_t(0));
+                QCOMPARE(found.planeEffects->ignoredFilters, size_t(0));
             }
         }
     }
-    // The endpoints of an animating master are checked on their own: 0x10 on them must not stop the filter and matrix
-    // from tweening, while another bit, alone or with 0x10, does.
-    void animatedMasterWithInheritPlaneVisFlagStillTweens() {
+    // The endpoints of an animating master are checked on their own: vis_flags on them do not stop the tween either.
+    void animatedMasterWithVisFlagsStillTweens() {
         auto w = world();
         shell::TurfMap terrain;
         shell::EntityMap scene;
         w.hudOrder = {100};
         w.hudIdentity[100] = {2, 7, 11};
         auto master = [](const char* vis, const char* size) {
-            return affinefixture::fields(
-                {1, 0, 0, 0, 1, 0}, std::string(R"(,"appearanceFlags":268435456,"hasPlane":true,"plane":1,)") +
-                                        R"("screenLoc":"1,1","vars":[{"bit":8192,"data":")" + vis +
-                                        R"("}],"filters":[{"type":2,"paramMask":35,"flags":1,"params":")" + size +
-                                        R"(00ff00ff0000"}])");
+            return affinefixture::fields({1, 0, 0, 0, 1, 0},
+                                         std::string(R"(,"appearanceFlags":268435456,"hasPlane":true,"plane":1,)") +
+                                             R"("screenLoc":"1,1","vars":[{"bit":8192,"data":")" + vis +
+                                             R"("}],"filters":[{"type":2,"paramMask":35,"flags":1,"params":")" + size +
+                                             R"(00ff00ff0000"}])");
         };
         const auto map = terrain.prepare(w, {}, 0, false);
         auto outlineAt1500 = [&](const char* vis) {
@@ -1113,9 +1107,8 @@ private slots:
                        ? it->planeEffects->filters[0].size
                        : -1.;
         };
-        QVERIFY(std::abs(outlineAt1500("1000") - 2.5) < 1e-6);
-        QVERIFY(std::abs(outlineAt1500("2000") - 2.5) >= 1e-6);
-        QVERIFY(std::abs(outlineAt1500("3000") - 2.5) >= 1e-6);
+        for (const char* vis : {"0100", "0200", "0400", "0800", "1000", "2000", "4000", "8000", "ff00"})
+            QVERIFY2(std::abs(outlineAt1500(vis) - 2.5) < 1e-6, vis);
     }
     // A plane master whose screen_loc is null or "" does nothing in stock 516.1689: its plane draws as if it were
     // absent, whatever filter, alpha, KEEP_TOGETHER, overlay or render target it has. At 1,1 the same master acts

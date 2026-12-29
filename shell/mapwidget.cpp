@@ -682,8 +682,7 @@ void MapWidget::wheelEvent(QWheelEvent* e) {
     e->accept();
 }
 bool MapWidget::clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
-    if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton))
-        return false;
+    if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton)) return false;
     if (presses_.contains(int(button))) return false;  // the mouse already holds it
     // Through the mouse handlers themselves, so a click from another device is the mouse's click.
     const QPointF global = mapToGlobal(position.toPoint());

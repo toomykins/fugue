@@ -93,7 +93,8 @@ std::shared_ptr<const Clip> decodeMp3(ByteSpan b, std::string* err) {
     drmp3 mp3;
     if (!drmp3_init_memory(&mp3, b.data(), b.size(), nullptr)) return refuse(err, "not a decodable MP3 stream");
     std::vector<float> buf(size_t(4096) * size_t(channels));
-    const size_t maxFrames = streamThresholdBytes() / (size_t(channels) * sizeof(float)) + 4096;  // the scan said less: a lying stream stops here
+    const size_t maxFrames = streamThresholdBytes() / (size_t(channels) * sizeof(float)) +
+                             4096;  // the scan said less: a lying stream stops here
     while (c->frames() < maxFrames) {
         const size_t n = size_t(drmp3_read_pcm_frames_f32(&mp3, 4096, buf.data()));
         if (n == 0) break;

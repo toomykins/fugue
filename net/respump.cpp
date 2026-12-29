@@ -40,7 +40,8 @@ constexpr int kMaxDeclareAttempts = 4;
 // A transfer that answers a declaration and then gets no data frame for this long is dropped and its batch settled as
 // failed, so its ids are declared again instead of waiting forever. Pushes nobody declared are left alone.
 constexpr uint64_t kXferIdleMs = 15000;
-constexpr size_t kMaxUnsettled = 64;       // unsettled batches kept for matching; the oldest beyond it is given up
+constexpr uint32_t kRecordIdKey = 0x45dd0ba6;  // enciphers the id of a bundle's ciphered record
+constexpr size_t kMaxUnsettled = 64;           // unsettled batches kept for matching; the oldest beyond it is given up
 
 std::string cstr(ByteSpan b, size_t& p) {
     std::string s;
@@ -86,7 +87,7 @@ void ResourcePump::onResList(ByteSpan body) {
             st_.cacheNameless++;
         }
         if (auto g = declared_.find(id); g != declared_.end() && g->second.gaveUp)
-            declared_.erase(g);  // a new list tries again
+            declared_.erase(g);             // a new list tries again
         if (declared_.count(id)) continue;  // a repeated tail or a duplicate id: already queued or in flight
         const uint64_t gen = ++declGen_;
         declared_.emplace(id, DeclState{0, true, false, gen});
@@ -231,7 +232,8 @@ void ResourcePump::tick() {
         Batch& b = out_[i];
         int attempts = 1;
         for (const Decl& d : b.decls)
-            if (auto it = declared_.find(d.id); it != declared_.end()) attempts = std::max(attempts, it->second.attempts);
+            if (auto it = declared_.find(d.id); it != declared_.end())
+                attempts = std::max(attempts, it->second.attempts);
         const uint64_t abandonAt =
             std::min(waitingSince(b) + kDeclExpiryMs + retryDelayMs(attempts), b.sentMs + kDeclCeilingMs);
         if (!b.answered && abandonAt < now) {
@@ -296,11 +298,12 @@ void ResourcePump::onFrame(ByteSpan p) {
                 of.cands.push_back(std::move(c));
             }
         }
-        Xfer x;
+        // Offered again while it is arriving: keep the packets that are here, as the server may not send them twice.
+        Xfer& x = xfers_[rid];
+        if (x.total != total) x = Xfer{};
         x.of = std::move(of);
         x.total = total;
         x.lastMs = lastWireMs_;
-        xfers_[rid] = std::move(x);
         // Answer immediately: pull packet 1. 13 bytes: rid | ffffffff | 00 | next u32.
         Bytes req;
         putLe32(req, rid);
@@ -486,16 +489,16 @@ bool ResourcePump::storeBundle(ByteSpan gz, const Offer& of, std::map<uint64_t, 
             out = std::move(dec);
             return true;
         };
-        bool ok = false;
-        if (accept(file)) {
+        // A ciphered record's key is its own ResourceList id, which its header holds under a fixed key.
+        bool ok = (r[0] & 0x80) && tryKey(le32(decodeResource(r.subspan(1, 4), kRecordIdKey).data()));
+        if (!ok && accept(file)) {
             out.assign(file.begin(), file.end());
             ok = true;
         }
         if (!ok) ok = tryKey(recId);
-        // A ciphered record's key is its own ResourceList id, which the record header does not carry. A batch's bundle
-        // holds one record per declared id, so every id of the batch is a candidate, the record's own position first,
-        // then the other unsettled batches in case the positional guess was wrong. Each candidate still has to hash to
-        // a listed id, so a wrong key can never store a wrong file.
+        // Should that fail, every id of the batch is a candidate, the record's own position first, then the other
+        // unsettled batches in case the positional guess was wrong. Each candidate still has to hash to a listed id, so
+        // a wrong key can never store a wrong file.
         for (size_t step = 0; !ok && step < of.cands.size(); step++) {
             size_t c = step == 0 ? primary : (step <= primary ? step - 1 : step);
             const auto& ids = of.cands[c].ids;

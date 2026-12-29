@@ -6,8 +6,8 @@
 #include "audio/clip.h"
 
 using namespace fugue::audio;
-using fugue::ByteSpan;
 using fugue::Bytes;
+using fugue::ByteSpan;
 
 namespace {
 Bytes readModule() {

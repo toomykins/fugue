@@ -25,6 +25,9 @@ sha[appimagetool]=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384e
 url[runtime]=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 sha[runtime]=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 
+url[sdl3.tar.gz]=https://github.com/libsdl-org/SDL/releases/download/release-3.2.30/SDL3-3.2.30.tar.gz
+sha[sdl3.tar.gz]=4c3b09330d866dc52eb65b66259a6684ad387252ca8c57901b3a2b534eb42e3d
+
 tools="${TOOLS:-$work/tools}"
 mkdir -p "$tools"
 for t in "${!url[@]}"; do
@@ -40,11 +43,24 @@ cp "$tools/linuxdeploy" "$work/linuxdeploy-x86_64.AppImage"
 cp "$tools/linuxdeploy-plugin-qt" "$work/linuxdeploy-plugin-qt-x86_64.AppImage"
 export APPIMAGE_EXTRACT_AND_RUN=1
 
+# SDL3, for gamepads: no distribution old enough to build on packages it. Static, with nothing but its gamepad part.
+sdl="$work/sdl3"
+if [ ! -f "$sdl/lib/cmake/SDL3/SDL3Config.cmake" ]; then
+  mkdir -p "$work/sdl3-src"
+  tar -xzf "$tools/sdl3.tar.gz" -C "$work/sdl3-src" --strip-components=1
+  cmake -S "$work/sdl3-src" -B "$work/sdl3-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$sdl" \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSDL_SHARED=OFF -DSDL_STATIC=ON \
+    -DSDL_TEST_LIBRARY=OFF -DSDL_UNIX_CONSOLE_BUILD=ON -DSDL_AUDIO=OFF -DSDL_VIDEO=OFF -DSDL_GPU=OFF \
+    -DSDL_RENDER=OFF -DSDL_CAMERA=OFF -DSDL_DIALOG=OFF -DSDL_POWER=OFF -DSDL_SENSOR=OFF
+  cmake --build "$work/sdl3-build" -j"${FUGUE_COMPILE_JOBS:-2}"
+  cmake --install "$work/sdl3-build"
+fi
+
 build="$work/build"
 appdir="$work/AppDir"
 rm -rf "$appdir"
-cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt" \
-  -DFUGUE_RELEASE=ON -DFUGUE_OPENMPT=ON -DFUGUE_COMPILE_JOBS="${FUGUE_COMPILE_JOBS:-2}" \
+cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt;$sdl" \
+  -DFUGUE_RELEASE=ON -DFUGUE_OPENMPT=ON -DFUGUE_GAMEPAD=ON -DFUGUE_COMPILE_JOBS="${FUGUE_COMPILE_JOBS:-2}" \
   -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build "$build" --target fugue-qt -j"${FUGUE_COMPILE_JOBS:-2}"
 DESTDIR="$appdir" cmake --install "$build"

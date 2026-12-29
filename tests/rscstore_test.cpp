@@ -548,7 +548,7 @@ private slots:
         uint64_t now = 1000000;
         r.p->setClockForTest([&now] { return now; });
         const std::vector<Bytes> files = filesOf(520, 24);
-        r.p->onResList(listOfFiles(files));  // batch A = 0..7 declared
+        r.p->onResList(listOfFiles(files));                                       // batch A = 0..7 declared
         r.p->onFrame(offerFrame(0xA00, 3, 0, "resources", "##action=load_rsc"));  // A streams; B = 8..15 goes out
         QCOMPARE(r.count(C2S::ResourceDeclare), 2);
         const Bytes aBundle = r.bundleBytes(0xA00, recsOf(files, 0));
@@ -560,7 +560,7 @@ private slots:
             r.p->onFrame(dataFrame(0xA00, 1, 3, 0, aHead));
         }
         QCOMPARE(r.p->stats().declExpired, uint64_t(0));
-        QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // B still holds the slot: nothing overlaps it
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);         // B still holds the slot: nothing overlaps it
         r.p->onFrame(dataFrame(0xA00, 2, 3, half, aTail));  // A lands
         r.serveBundle(0xB00, recsOf(files, 8));
         r.serveBundle(0xC00, recsOf(files, 16));
@@ -579,11 +579,11 @@ private slots:
         r.p->onResList(listOf({resId(bigFile(41))}));  // declared, and never answered
         const uint32_t push = 0x77;
         r.p->onFrame(offerFrame(push, 3, 0, "p.dmi", "x"));  // never completes
-        for (int s = 1; s <= 31; ++s) {  // 310 s, a frame every 10 s
+        for (int s = 1; s <= 31; ++s) {                      // 310 s, a frame every 10 s
             now += 10000;
             r.p->tick();
             r.p->onFrame(dataFrame(push, 1, 3, 0, bigFile(43, 100)));  // the same packet: a beat
-            if (s == 29) QCOMPARE(r.count(C2S::ResourceDeclare), 1);  // 290 s: the frames still hold it
+            if (s == 29) QCOMPARE(r.count(C2S::ResourceDeclare), 1);   // 290 s: the frames still hold it
         }
         QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // past 5 minutes it is declared again
     }
@@ -686,7 +686,7 @@ private slots:
                 sentAt.push_back(now);
             }
         }
-        QCOMPARE(sentAt.size(), size_t(4));  // the declaration and 3 retries, then given up
+        QCOMPARE(sentAt.size(), size_t(4));                      // the declaration and 3 retries, then given up
         QVERIFY(sentAt[1] - sentAt[0] >= 40000);                 // 30 s expiry + 10 s backoff
         QVERIFY(sentAt[2] - sentAt[1] > sentAt[1] - sentAt[0]);  // and the backoff doubles
         QVERIFY(sentAt[3] - sentAt[2] > sentAt[2] - sentAt[1]);
@@ -759,6 +759,27 @@ private slots:
         now += 1000;
         r.p->tick();
         QCOMPARE(r.count(C2S::ResourceDeclare), 2);
+    }
+    // A server that sends one offer per file can offer a file again while it is arriving, and ignore the second pull.
+    void a_repeated_offer_keeps_the_packets_already_here() {
+        QTemporaryDir tmp;
+        Rig r(tmp.path().toStdString() + "/rsc");
+        const Bytes file = bigFile(7, 3000);
+        const uint32_t id = resId(file);
+        const Bytes wire = encodeResource(file, id);
+        r.p->onResList(listOf({id}));
+        const Bytes offer = offerFrame(id, 4, uint32_t(file.size()), "a.ogg", "##action=load_rsc");
+        auto packet = [&](uint32_t k) {
+            return dataFrame(id, k, 4, (k - 1) * 1000, ByteSpan(wire.data() + (k - 1) * 1000, 1000));
+        };
+        r.p->onFrame(offer);
+        r.p->onFrame(packet(1));
+        r.p->onFrame(offer);
+        r.p->onFrame(packet(2));
+        r.p->onFrame(packet(3));
+        Bytes got;
+        QVERIFY(r.p->readStored(id, got));
+        QCOMPARE(got, file);
     }
 
     // A push nobody declared (a browse_file) has no batch to fail, and stays until its data arrives, as before.

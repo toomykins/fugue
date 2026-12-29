@@ -279,10 +279,9 @@ private slots:
         direct.filters = {f};
         QVERIFY(direct.valid({992, 672}));
     }
-    // /tg/-derived games set vis_flags = VIS_INHERIT_PLANE (0x10; wire var 0x2000) on every atom, plane masters
-    // included. It only matters to an atom shown through a vis_contents holder, so it must not make a master
-    // unsupported. Any other vis_flags bit still does, alone or combined with 0x10.
-    void masterWithInheritPlaneVisFlagStillDraws() {
+    // vis_flags (wire var 0x2000) only matter to an atom shown through a vis_contents holder. Stock 516 draws a plane
+    // master alike with none, any one or all of them; /tg/-derived games set VIS_INHERIT_PLANE (0x10) on every atom.
+    void masterWithVisFlagsStillDraws() {
         auto hex = [](unsigned value) { return QString::asprintf("%02x%02x", value & 0xff, value >> 8 & 0xff); };
         auto master = [&](unsigned visFlags, int blend) {
             QJsonArray vars;
@@ -295,10 +294,10 @@ private slots:
                 model::appearanceOf(QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString()), true);
         };
         QVERIFY(decode(master(0, 0)).supported);
-        QVERIFY(decode(master(0x10, 0)).supported);
-        QVERIFY(decode(master(0x10, 4)).supported);
-        QVERIFY(!decode(master(0x20, 0)).supported);
-        QVERIFY(!decode(master(0x30, 0)).supported);
+        for (unsigned flags : {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0xff}) {
+            QVERIFY(decode(master(flags, 0)).supported);
+            QVERIFY(decode(master(flags, 4)).supported);
+        }
         // The plan keeps the plane under such a master instead of refusing it.
         auto sprite = [](int plane, bool isMaster) {
             MapSprite s;

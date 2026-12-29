@@ -6,7 +6,8 @@ namespace fugue::net {
 
 // The Handshake body, little-endian: proto, field2, field3 (u32 each), then, when extended, extra1 and extra2
 // (u32 each), then tail (u16). 14 bytes, or 22 extended. The stock 516 client sends the extended form with proto=516,
-// field2=276, field3=<client nonce>, extra1=(build << 16) | <first seq>, extra2=0.
+// field2=276, field3=<client nonce>, extra1=(build << 16) | <first seq>. extra2's high half and tail are one float,
+// hours ahead of UTC, which the world reads as client.timezone.
 struct Handshake {
     uint32_t proto = 0;
     uint32_t field2 = 0;
@@ -15,7 +16,11 @@ struct Handshake {
     bool extended = false;
     uint32_t extra1 = 0;
     uint32_t extra2 = 0;
+    void setTimezone(float hours);
 };
+
+// What this computer's clock is ahead of UTC now, in hours, summer time included.
+float utcOffsetHours();
 
 Bytes encodeHandshake(const Handshake& h);
 

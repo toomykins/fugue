@@ -183,7 +183,7 @@ private:
     std::map<uint32_t, std::string> params_;  // verified id -> the whole-file offer's params
     std::vector<uint32_t> repushed_;
     uint64_t repushCount_ = 0;
-    uint64_t declGen_ = 0;  // last DeclState::gen handed out
+    uint64_t declGen_ = 0;     // last DeclState::gen handed out
     uint64_t lastWireMs_ = 0;  // when the last Resource offer or data frame arrived
     int unverifiedLogged_ = 0;
 };

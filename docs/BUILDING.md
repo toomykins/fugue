@@ -367,6 +367,13 @@ flatpak run io.github.toomykins.Fugue
 Inside the sandbox the state directory is `~/.var/app/io.github.toomykins.Fugue/.fugue`, separate from a
 native install's. `~/.byond/cfg` is visible read-only so an existing key can be imported.
 
+Gamepads need Flatpak 1.15.6 or later. On an older one, such as Ubuntu 24.04's, allow them by hand; this opens every
+device of the machine to the client:
+
+```bash
+flatpak override --user --device=all io.github.toomykins.Fugue
+```
+
 ## AppImage
 
 The AppImage CI job is currently disabled. For local builds, the
@@ -383,7 +390,8 @@ QT_ROOT_DIR=$HOME/Qt/6.11.3/gcc_64 packaging/appimage/build.sh out    # out/Fugu
 ```
 
 The script downloads linuxdeploy, its Qt plugin, appimagetool and the AppImage runtime at the versions and sha256 pinned in
-it, bundles Qt (including `QtWebEngineProcess`, its resources and locales) and libopenmpt, and adds the launch hook
+it, builds SDL3 (gamepads) into the client, bundles Qt (including `QtWebEngineProcess`, its resources and locales) and
+libopenmpt, and adds the launch hook
 `packaging/appimage/fugue-sandbox.sh`. The hook keeps Chromium's user-namespace sandbox on where the system allows it
 (an AppImage's mount is `nosuid`, so the setuid helper is not an option) and otherwise disables it for that run with a
 warning on stderr; `FUGUE_KEEP_SANDBOX=1` turns the fallback off.

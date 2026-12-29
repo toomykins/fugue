@@ -286,7 +286,7 @@ bool InputModel::spaceCompletion(const std::string& line, std::string& out) cons
         std::set<std::string> names;  // an override shares its verb's name: one completion, not an ambiguous prefix
         for (auto& [id, v] : verbs_) {
             if (v.name.empty() || v.name.size() <= line.size()) continue;
-            if (ieq(verbCommandName(v.name).substr(0, line.size()), line) && names.insert(v.name).second) e = &v;
+            if (ieq(verbCommandName(v.name).substr(0, line.size()), line) && names.insert(lower(v.name)).second) e = &v;
         }
         if (names.size() != 1) return false;
         head = verbCommandName(e->name);
@@ -300,7 +300,7 @@ bool InputModel::spaceCompletion(const std::string& line, std::string& out) cons
     // adds nothing) and types ` "` only for exactly text, message or another text kind: not for null|text or text|num.
     uint32_t mask = 0;
     for (auto& [id, v] : verbs_) {
-        if (v.name != e->name || (v.src != 0 && !(v.flags & 0x80) && !(v.flags & kVerbFlagSrcEquals))) continue;
+        if (!ieq(v.name, e->name) || (v.src != 0 && !(v.flags & 0x80) && !(v.flags & kVerbFlagSrcEquals))) continue;
         if (filled < v.args.size()) mask |= v.args[filled].typeMask;
     }
     bool quote = mask == kArgText || mask == kArgMessage || mask == 0x8000 || mask == 0x20000;
@@ -824,7 +824,7 @@ CommandResult InputModel::verbCommand(const std::string& line, bool haveSelf, co
     std::vector<Match> ms;
     bool carried = false;
     for (const auto& [id, v] : verbs_) {
-        if (v.name != e->name) continue;
+        if (!ieq(v.name, e->name)) continue;
         Match m;
         m.v = &v;
         std::vector<SrcCandidate> cands;

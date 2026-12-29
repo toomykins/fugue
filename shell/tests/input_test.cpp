@@ -493,7 +493,8 @@ private slots:
     void padIgnoresAModalDialogAndClosesAPopup() {
         WindowGamepadTarget pad(filt, win);
         QSignalSpy mac(filt, &FocusFilter::macroFired);
-        const auto releaseKeys = qScopeGuard([&] { filt->releaseHeld("test end"); });  // a failure must not leak a held key
+        const auto releaseKeys =
+            qScopeGuard([&] { filt->releaseHeld("test end"); });  // a failure must not leak a held key
         win->map()->setFocus();
         QVERIFY(QTest::qWaitFor([&] { return qApp->focusWidget() == win->map(); }));
         pad.directionKey(Qt::Key_Left, true);
@@ -521,7 +522,7 @@ private slots:
         pad.zoomMap(1);
         QCOMPARE(mac.count(), 3);
         QVERIFY(QApplication::activePopupWidget() == &menu);  // swallowed, not closed
-        pad.directionKey(Qt::Key_Left, false);  // the key held before the popup ends
+        pad.directionKey(Qt::Key_Left, false);                // the key held before the popup ends
         QCOMPARE(mac.count(), 4);
         pad.clickMap(Qt::RightButton);
         QVERIFY(QTest::qWaitFor([&] { return !QApplication::activePopupWidget(); }));

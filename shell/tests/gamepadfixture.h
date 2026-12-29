@@ -9,10 +9,10 @@ namespace gamepadfixture {
 struct Recorder : fugue::shell::GamepadTarget {
     QStringList log;
     void directionKey(int key, bool pressed) override {
-        const char* name = key == Qt::Key_Up      ? "up"
-                           : key == Qt::Key_Down  ? "down"
-                           : key == Qt::Key_Left  ? "left"
-                                                  : "right";
+        const char* name = key == Qt::Key_Up     ? "up"
+                           : key == Qt::Key_Down ? "down"
+                           : key == Qt::Key_Left ? "left"
+                                                 : "right";
         log << QString(name) + (pressed ? " down" : " up");
     }
     void clickMap(Qt::MouseButton b) override {
