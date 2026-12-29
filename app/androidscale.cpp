@@ -121,10 +121,7 @@ void androidApplyFitScale() {
         return;
     }
 
-    // The activity is sensorLandscape, but orient by longest/shortest side so a pre-rotation reading is still landscape.
-    // The game runs edge to edge into the display cutout (layoutInDisplayCutoutMode shortEdges/always), so the usable
-    // area is the whole display: the measured full size, the laid-out content size and usable+cutout, whichever is
-    // largest (WindowMetrics can report the size without the cutout strip). The cutout is logged, not subtracted.
+    // The game runs edge to edge into the display cutout; use the largest measured bounds to fill the display.
     const int cutW = m.usableW + m.cutL + m.cutR, cutH = m.usableH + m.cutT + m.cutB;
     const int fullW = std::max({std::max(m.fullW, m.fullH), std::max(m.contentW, m.contentH), std::max(cutW, cutH)});
     const int fullH = std::max({std::min(m.fullW, m.fullH), std::min(m.contentW, m.contentH), std::min(cutW, cutH)});
@@ -263,24 +260,16 @@ void androidLogFitScale() {
     }
 }
 
-void androidApplyFullscreen(const char* why) {
-    QJniObject result = QJniObject::callStaticObjectMethod("io/github/toomykins/fugue/FugueAndroidFullscreen",
-                                                         "applyFullscreen", "()Ljava/lang/String;");
-    QString path = QStringLiteral("unavailable");
-    if (result.isValid() && result.object()) {
-        const QString text = result.toString();
-        if (!text.isEmpty()) path = text;
-    }
-    androidDiagCheckpoint(QStringLiteral("[android] fullscreen applied (path=%1 why=%2)")
-                              .arg(path)
-                              .arg(QString::fromLatin1(why ? why : "unknown")));
+void androidApplyFullscreen() {
+    QJniObject::callStaticObjectMethod("io/github/toomykins/fugue/FugueAndroidFullscreen", "applyFullscreen",
+                                       "()Ljava/lang/String;");
 }
 
 void androidKeepFullscreen(QWidget* window) {
-    androidApplyFullscreen("startup");
+    androidApplyFullscreen();
     if (!window) return;
     QObject::connect(qApp, &QGuiApplication::applicationStateChanged, window, [](Qt::ApplicationState state) {
-        if (state == Qt::ApplicationActive) androidApplyFullscreen("active");
+        if (state == Qt::ApplicationActive) androidApplyFullscreen();
     });
     // Settle pass: Java's FugueActivity re-applies on attach/resume/focus and at 0/300 ms; this 500 ms pass
     // catches any bars re-shown while Qt creates/paints its surface, then re-fits the window after the
@@ -288,20 +277,17 @@ void androidKeepFullscreen(QWidget* window) {
     QPointer<QWidget> guard(window);
     QTimer::singleShot(500, window, [guard] {
         if (!guard) return;
-        androidApplyFullscreen("settled");
-        androidFillWindow(guard, "fullscreenSettled");
+        androidApplyFullscreen();
+        androidFillWindow(guard);
     });
 }
 
-void androidFillWindow(QWidget* window, const char* why) {
+void androidFillWindow(QWidget* window) {
     if (!window || !window->isWindow()) return;
     QScreen* scr = window->screen() ? window->screen() : QGuiApplication::primaryScreen();
     if (!scr) return;
     const QRect full = scr->geometry();  // the whole display, display cutout included
     if (full.width() <= 0 || full.height() <= 0) return;
-    const QRect avail = scr->availableGeometry();
-
-    const QRect before = window->geometry();
     const bool wasFullScreen = window->isFullScreen();
     // The main window stays in Qt::WindowFullScreen for good. Qt's Android window (qandroidplatformwindow.cpp,
     // updateSystemUiVisibility) calls QtWindowInsetsController.showFullScreen on every show/raise of a window in that
@@ -311,42 +297,6 @@ void androidFillWindow(QWidget* window, const char* why) {
     QWindow* handle = window->windowHandle();
     if (handle && window->isVisible() && handle->geometry() != full)
         handle->setGeometry(full);  // belt and braces; a no-op when Qt already sized it
-    const QRect after = window->geometry();
-
-    static QString lastLog;
-    const QString now =
-        QStringLiteral("[android] window fill (%1): state=%2 fullScreen=%3 (was %4) screen=%5x%6@%7,%8 "
-                       "avail=%9x%10@%11,%12 dpr=%13 target=full %14x%15@%16,%17 before=%18x%19@%20,%21 "
-                       "after=%22x%23@%24,%25")
-            .arg(QString::fromLatin1(why))
-            .arg(int(window->windowState()))
-            .arg(window->isFullScreen() ? QStringLiteral("yes") : QStringLiteral("NO"))
-            .arg(wasFullScreen ? QStringLiteral("yes") : QStringLiteral("no"))
-            .arg(full.width())
-            .arg(full.height())
-            .arg(full.x())
-            .arg(full.y())
-            .arg(avail.width())
-            .arg(avail.height())
-            .arg(avail.x())
-            .arg(avail.y())
-            .arg(scr->devicePixelRatio(), 0, 'f', 3)
-            .arg(full.width())
-            .arg(full.height())
-            .arg(full.x())
-            .arg(full.y())
-            .arg(before.width())
-            .arg(before.height())
-            .arg(before.x())
-            .arg(before.y())
-            .arg(after.width())
-            .arg(after.height())
-            .arg(after.x())
-            .arg(after.y());
-    if (now != lastLog) {
-        lastLog = now;
-        androidDiagCheckpoint(now);
-    }
 }
 
 namespace {
@@ -360,10 +310,7 @@ struct ImeState {
     QPointer<shell::SkinWindow> win;
     int javaNative = 0;
     bool javaVisible = false;
-    int javaSource = -1;
     QTimer* debounce = nullptr;
-    QString pendingSource = QStringLiteral("qt");
-    QString lastLog;
 } g_ime;
 
 constexpr const char* kImeClass = "io/github/toomykins/fugue/FugueImeInsets";
@@ -377,47 +324,17 @@ void imeApply() {
     const QRectF kb = im->keyboardRectangle();  // native px
     const double windowTop = w->mapToGlobal(QPoint(0, 0)).y();
     const shell::imeinset::RectF raw{kb.x(), kb.y(), kb.width(), kb.height()};
-    const shell::imeinset::RectF logical = shell::imeinset::nativeToLogical(raw, dpr);
     const int qtInset = shell::imeinset::insetFromKeyboardRect(qtVisible, raw, dpr, windowTop, w->height());
     const int javaInset = shell::imeinset::insetFromNativeBottom(g_ime.javaNative, g_ime.javaVisible, dpr, w->height());
     const int inset = shell::imeinset::combine(javaInset, qtInset);
     const int before = w->bottomInset();
     const bool apply = shell::imeinset::worthApplying(before, inset);
-    const QString line =
-        QStringLiteral("[android] IME source=%1 height=%2 (qt=%3 java=%4 javaSrc=%5) qtVisible=%6 rawRectPx=%7,%8 %9x%10 "
-                       "logicalRect=%11,%12 %13x%14 javaPx=%15 dpr=%16 window=%17x%18@y%19 was=%20 applied=%21")
-            .arg(g_ime.pendingSource)
-            .arg(inset)
-            .arg(qtInset)
-            .arg(javaInset)
-            .arg(g_ime.javaSource)
-            .arg(qtVisible ? 1 : 0)
-            .arg(raw.x, 0, 'f', 0)
-            .arg(raw.y, 0, 'f', 0)
-            .arg(raw.w, 0, 'f', 0)
-            .arg(raw.h, 0, 'f', 0)
-            .arg(logical.x, 0, 'f', 1)
-            .arg(logical.y, 0, 'f', 1)
-            .arg(logical.w, 0, 'f', 1)
-            .arg(logical.h, 0, 'f', 1)
-            .arg(g_ime.javaNative)
-            .arg(dpr, 0, 'f', 3)
-            .arg(w->width())
-            .arg(w->height())
-            .arg(int(windowTop))
-            .arg(before)
-            .arg(apply ? 1 : 0);
-    if (line != g_ime.lastLog) {
-        g_ime.lastLog = line;
-        androidDiagCheckpoint(line);
-    }
     if (apply) w->setBottomInset(inset);
 }
 
-void imeSignal(const QString& source) {
+void imeSignal() {
     shell::SkinWindow* w = g_ime.win.data();
     if (!w) return;
-    g_ime.pendingSource = source;
     if (!g_ime.debounce) {
         g_ime.debounce = new QTimer(w);
         g_ime.debounce->setSingleShot(true);
@@ -427,15 +344,14 @@ void imeSignal(const QString& source) {
     g_ime.debounce->start();
 }
 
-void JNICALL jniImeInset(JNIEnv*, jclass, jint px, jboolean visible, jint source) {
+void JNICALL jniImeInset(JNIEnv*, jclass, jint px, jboolean visible, jint) {
     if (!qApp) return;
     QMetaObject::invokeMethod(
         qApp,
-        [px, visible, source] {
+        [px, visible] {
             g_ime.javaNative = int(px);
             g_ime.javaVisible = visible == JNI_TRUE;
-            g_ime.javaSource = int(source);
-            imeSignal(source == 0 ? QStringLiteral("insets") : QStringLiteral("layout"));
+            imeSignal();
         },
         Qt::QueuedConnection);
 }
@@ -448,9 +364,9 @@ void androidWatchIme(shell::SkinWindow* window) {
     // The window is fullscreen/edge to edge and the soft input mode is adjustNothing, so nothing resizes it for the
     // keyboard: the skin client is laid out above it. Qt's signal covers Qt widgets; the Java signal also covers WebView
     // text fields (Qt is not told about those keyboards).
-    QObject::connect(im, &QInputMethod::keyboardRectangleChanged, window, [] { imeSignal(QStringLiteral("qt")); });
+    QObject::connect(im, &QInputMethod::keyboardRectangleChanged, window, [] { imeSignal(); });
     QObject::connect(im, &QInputMethod::visibleChanged, window, [] {
-        imeSignal(QStringLiteral("qt"));
+        imeSignal();
         QJniObject::callStaticMethod<void>(kImeClass, "probe", "()V");  // API 28-29 layout probe / insets re-read
     });
     static const JNINativeMethod methods[] = {
@@ -460,54 +376,25 @@ void androidWatchIme(shell::SkinWindow* window) {
         androidDiagCheckpoint(QStringLiteral("[android] IME native registration failed for %1").arg(QString::fromLatin1(kImeClass)));
     QJniObject::callStaticMethod<void>(kImeClass, "flushPending", "()V");
 }
-namespace {
-// Debug aid: Qt re-shows the system bars (showNormal) whenever a REGULAR top-level window (not Popup/Dialog/Sheet) is shown
-// or raised without the fullscreen state. Log every such show so a phone log names the culprit.
-class TopLevelWatch : public QObject {
-public:
-    using QObject::QObject;
-    bool eventFilter(QObject* o, QEvent* e) override {
-        if (e->type() != QEvent::Show) return false;
-        auto* w = qobject_cast<QWidget*>(o);
-        if (!w || !w->isWindow()) return false;
-        const Qt::WindowFlags f = w->windowFlags();
-        const bool nonRegular = (f & (Qt::Popup | Qt::Dialog | Qt::Sheet) & ~Qt::Window) != 0;
-        if (nonRegular || w->isFullScreen()) return false;
-        androidDiagCheckpoint(QStringLiteral("[android] regular top-level window shown WITHOUT FullScreen (Qt will "
-                                             "showNormal -> bars): class=%1 name=%2 flags=0x%3 state=%4")
-                                  .arg(QString::fromLatin1(w->metaObject()->className()))
-                                  .arg(w->objectName())
-                                  .arg(quint32(f), 0, 16)
-                                  .arg(int(w->windowState())));
-        return false;
-    }
-};
-}  // namespace
-
-void androidWatchTopLevelWindows() {
-    if (!qApp) return;
-    static TopLevelWatch* watch = new TopLevelWatch(qApp);
-    qApp->installEventFilter(watch);
-}
 void androidKeepWindowFilled(QWidget* window) {
     if (!window) return;
-    androidFillWindow(window, "startup");
+    androidFillWindow(window);
     QPointer<QWidget> guard(window);
     QScreen* scr = QGuiApplication::primaryScreen();
     if (scr) {
         QObject::connect(scr, &QScreen::availableGeometryChanged, window,
                          [guard](const QRect&) {
-                             if (guard) androidFillWindow(guard, "availableGeometryChanged");
+                             if (guard) androidFillWindow(guard);
                          });
         QObject::connect(scr, &QScreen::geometryChanged, window, [guard](const QRect&) {
-            if (guard) androidFillWindow(guard, "geometryChanged");
+            if (guard) androidFillWindow(guard);
         });
     }
     QTimer::singleShot(0, window, [guard] {
-        if (guard) androidFillWindow(guard, "startupQueued");
+        if (guard) androidFillWindow(guard);
     });
     QTimer::singleShot(150, window, [guard] {
-        if (guard) androidFillWindow(guard, "startupSettled");
+        if (guard) androidFillWindow(guard);
     });
 }
 
