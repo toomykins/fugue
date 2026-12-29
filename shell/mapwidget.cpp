@@ -927,7 +927,8 @@ void MapWidget::render(QRhiCommandBuffer* cb) {
         spriteRenderer_->renderOffscreen(cb, updates);
         updates = nullptr;
     }
-    // Unsupported or failed-resource compositions are never partially presented.
+    // Unsupported compositions, or a frame whose surfaces or buffers fail, are not presented; a sprite whose resource
+    // failed is skipped and the rest is shown.
     const bool complete = resourcesReady && spriteRenderer_ && spriteRenderer_->ready();
     if (complete) {
         cb->beginPass(sceneTarget_.get(), Qt::black, {1.0f, 0}, updates);
