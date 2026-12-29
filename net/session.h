@@ -50,6 +50,10 @@ struct SessionConfig {
     // net/ stays Qt-free, so the caller mints it (account/login.h). It is a bearer token: the wire log redacts every
     // Login and CertAnswer body.
     Bytes accountRecord;
+    // The parameters of a byond://host:port?params link ("token=x&y=1"). Stock DreamSeeker puts "?" + them in front of
+    // the Login body (the credential's leading 0x00 ends the text), and the world gets them as /client/New(TopicData).
+    // A secret: never logged. Only the first login of a Session carries them (a login again after a Reboot does not).
+    std::string connectParams;
     std::string accountLabel;  // the ckey: the log label and the cauth.txt entry name (net/cauth.h)
     // Hub login certificate, for an account login on a hub-registered server. Such a server answers the Login with a
     // CertChallenge and initialises the world only after a CertAnswer carrying a token the BYOND hub mints for this
@@ -166,6 +170,7 @@ private:
     bool readFrameBlocking(Frame& out, int timeoutMs);
     std::string readHandshakeReply(const Handshake& hs, HandshakeReply& hr);  // sets key_
     std::string login(const HandshakeReply& hr);
+    void prependConnectParams(Bytes& body);
     void pace(int lo, int hi);
     void answerCertChallenge(uint8_t flag);
 

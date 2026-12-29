@@ -31,10 +31,11 @@ void androidKeepFullscreen(QWidget* window);
 
 // Keeps an Android top-level QWidget in Qt::WindowFullScreen (the platform then hides the bars and sizes it to the whole
 // display, cutout included) and logs state + before/after geometry. Never strips the fullscreen state.
-void androidFillWindow(QWidget* window);
+void androidFillWindow(QWidget* window, const char* why);
 
 // Logs every REGULAR top-level window (not Popup/Dialog/Sheet) shown without Qt::WindowFullScreen: Qt shows the system
 // bars again for those (showNormal). Call once after QApplication.
+void androidWatchTopLevelWindows();
 
 // Lays the skin client out above the soft keyboard (logs `[android] IME ...`); the window itself is not resized. The
 // soft input mode is adjustNothing, so nothing else shrinks the window when the keyboard opens.

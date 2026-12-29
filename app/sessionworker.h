@@ -25,6 +25,7 @@
 #include "net/input.h"
 #include "net/reconnect.h"
 #include "net/session.h"
+#include "pager/connectlink.h"
 #include "shell/browsestore.h"
 #include "shell/mapmetrics.h"
 #include "shell/mapmailbox.h"
@@ -45,6 +46,17 @@ public:
     uint64_t sessionGeneration() const { return sessionGen_; }
     // Ends the current session and connects again (DreamSeeker's .reconnect, Client > Reconnect). Thread-safe.
     void requestReconnect() { reconnect_ = true; }
+    // Ends the current session and joins hostPort ("host:port", pager::parseConnectLink) in this window, the way a
+    // link() the world pushes does, handing params ("token=x", may be empty) to the new world as the Login's connect
+    // topic. Thread-safe: the GUI thread calls it for a link a page clicked.
+    void requestWorldJoin(const std::string& hostPort, const std::string& params) {
+        {
+            std::lock_guard<std::mutex> g(joinMu_);
+            joinTarget_ = hostPort;
+            joinParams_ = params;
+        }
+        reconnect_ = true;
+    }
     // The live skin the wire's skin / winset / winget traffic drives (shared with the GUI's SkinWindow). Call before
     // start(); without one the worker keeps a private skin and answers wingets from it.
     void setLiveSkin(std::shared_ptr<fugue::skin::LiveSkin> live) { live_ = std::move(live); }
@@ -112,8 +124,13 @@ signals:
     void pageCall(const QString& target, const QString& fn,
                   const QStringList& args);  // output(v, "win.ctl:fn") into a page's JS; target = "win.ctl"
     void browseClosed(const QString& name);
+    // The client is about to join another world (a link): every popup of the old world, even one no name is known
+    // for, closes before the new world's pages arrive (a redirect page must not outlive its link, token and all).
+    void worldJoining();
     void externalLink(const QString& url);  // link(url) to a web or mail address, for the desktop to open
     void worldAddress(const QString& host, quint16 port);  // a link() moved this window to another server address
+    // The join a link started failed for good (no retry follows): the connection-error UI shows it. host:port, reason.
+    void worldJoinFailed(const QString& hostPort, const QString& why);
     void worldName(const QString& name);
     void clientScript(const QString& script);  // client.script, when it changes
     void mapMenuReady(const fugue::shell::MapMenu& menu);
@@ -197,7 +214,11 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> reconnect_{false};
     std::atomic<uint64_t> sessionGen_{0};
+    fugue::pager::RedirectLimiter pushedLinks_;  // a pushed link() is followed at most 5 times a minute; session thread only
     std::string linkTarget_;            // host:port a link() asked to join; session thread only
+    std::string linkParams_;            // its connect params (a secret: never logged); session thread only
+    std::mutex joinMu_;                 // requestWorldJoin's hand-over to the session thread
+    std::string joinTarget_, joinParams_;
     std::set<std::string> openPopups_;  // browse() popups open, carried into the next session; session thread only
     uint64_t mapSession_ = 0, mapMenuToken_ = 0;
     std::string sessionLog_;

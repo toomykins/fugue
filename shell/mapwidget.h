@@ -135,6 +135,7 @@ private:
     void applyFrame(const QImage& terrain, const QRect& source, MapMetrics::FrameTiming timing);
     std::shared_ptr<MapMailbox> mailbox_;
     uint64_t renderedSequence_ = 0;
+    uint64_t paints_ = 0, planRefusalsTotal_ = 0;  // render() calls, for the map diagnostics (shell/mapdiag.h)
     int64_t lastRedrawNs_ = 0;  // requestMapFrame's redraw cap without vsync
     bool redrawQueued_ = false;
     MapMetrics::FrameTiming pendingTiming_, submittedTiming_;

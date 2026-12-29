@@ -269,7 +269,12 @@ SkinWindow::SkinWindow(QWidget* parent) : QWidget(parent), live_(std::make_share
                 }
             });
     connect(host_, &BrowseHost::worldLink, this, &SkinWindow::worldLink);
-    connect(host_, &BrowseHost::commandRequested, this, &SkinWindow::commandEntered);
+    connect(host_, &BrowseHost::pageSource, this, &SkinWindow::pageSource);
+    // A page's winset command=... runs as if typed; pageCommand (emitted first, same thread) tells the app it was a page's.
+    connect(host_, &BrowseHost::commandRequested, this, [this](const QString& c) {
+        emit pageCommand(c);
+        emit commandEntered(c);
+    });
     connect(host_, &BrowseHost::onCloseCommand, this,
             [this](const QString&, const QString& cmd) { emit worldCommand(cmd); });
     // The live skin is mutated from the session thread, so this window syncs on the GUI thread, coalescing a burst

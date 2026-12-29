@@ -41,8 +41,17 @@ public:
         std::lock_guard lock(mu_);
         target_ = ns > 0 ? 1e9 / double(ns) : 0;
     }
+    // Whole-run counts, for map diagnostics (shell/mapdiag.h): maps prepared, published to the GUI, frames submitted.
+    struct Totals {
+        uint64_t composed = 0, published = 0, submitted = 0;
+    };
+    Totals totals() {
+        std::lock_guard lock(mu_);
+        return totals_;
+    }
     void composed(double ms, uint64_t missed) {
         std::lock_guard lock(mu_);
+        ++totals_.composed;
         ++maps_;
         missed_ += missed;
         sample(compose_, ms);
@@ -53,6 +62,7 @@ public:
     }
     void published(bool overwrote) {
         std::lock_guard lock(mu_);
+        ++totals_.published;
         if (overwrote) ++overwritten_;
         pending_ = 1;
     }
@@ -62,6 +72,7 @@ public:
     }
     void submitted(const FrameTiming& frame, int64_t now = nowNs()) {
         std::lock_guard lock(mu_);
+        ++totals_.submitted;
         ++submitted_;
         if (frame.started <= 0 || now < frame.started) return;
         sample(latency_, double(now - frame.started) / 1e6);
@@ -124,6 +135,7 @@ private:
         qtSubmitWait_.clear();
     }
     std::mutex mu_;
+    Totals totals_;  // survives reset(): a whole-run count
     int64_t since_;
     double target_ = 10;
     uint64_t maps_ = 0, submitted_ = 0, missed_ = 0, bytes_ = 0, overwritten_ = 0;

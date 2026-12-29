@@ -54,6 +54,24 @@ public:
         uint64_t workPixels = 0, lastRecipePixels = 0, peakBytes = 0, maxSliceNs = 0;
     };
     const Metrics& metrics() const { return metrics_; }
+    // The cache's resources by where they stand now (map diagnostics, shell/mapdiag.h): `entries` are the files looked up
+    // so far, `byStatus` counts them by Status (Missing: the file has not arrived or cannot be read).
+    struct Census {
+        uint32_t byStatus[13] = {};
+        uint32_t entries = 0, ready = 0;
+        bool unfinished = false;
+    };
+    Census census() const {
+        Census c;
+        for (const auto& [id, e] : entries_) {
+            ++c.entries;
+            if (e.ready) ++c.ready;
+            const int s = int(e.status);
+            if (s >= 0 && s < 13) ++c.byStatus[s];
+        }
+        c.unfinished = unfinished();
+        return c;
+    }
     struct Observation {
         uint32_t ordinal = 0;
         Result result;

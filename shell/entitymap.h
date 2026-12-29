@@ -43,6 +43,8 @@ public:
     int64_t nextChangeNs() const { return nextChangeNs_; }
     // After prepare(): work was left for a later preparation (a deferred template, frame, recipe or decode).
     bool incomplete() const { return incomplete_ || icons_.unfinished(); }
+    // Why incomplete() is set, for map diagnostics: this map's own deferred work, or the icon cache's.
+    bool deferredWork() const { return incomplete_; }
     const IconCache& iconCache() const { return icons_; }
 
 private:
