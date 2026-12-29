@@ -55,6 +55,11 @@ public:
     // Fires the release of every key this filter routed a press for and has not seen released. Called on application
     // deactivation, since a key released in another window never reaches the filter.
     void releaseHeld(const char* why);
+    // A held key from a device that is not the keyboard (a gamepad's directions). Always routed in Zone::Map, so the
+    // skin's movement macros run even while the command bar owns keyboard focus, and no key event reaches the focused
+    // editor. The press stays held (including REP repeats on the repeat clock) until virtualKeyRelease.
+    bool virtualKeyPress(int qtKey, Qt::KeyboardModifiers mods = Qt::NoModifier);
+    bool virtualKeyRelease(int qtKey, Qt::KeyboardModifiers mods = Qt::NoModifier);
     // A held key's REP binding repeats on the client's own clock: first 1.75 world ticks after the press, then once a
     // client frame, at most every 100 ms. A press that ran the key's non-REP binding starts repeating at the keyboard's
     // first auto-repeat instead. Only the newest held key whose hold repeats does.

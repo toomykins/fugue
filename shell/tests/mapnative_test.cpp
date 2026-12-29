@@ -731,6 +731,24 @@ private slots:
         QCOMPARE(hit.click.screenY, 1);
         QVERIFY(hit.click.mods.ctrl);
         QVERIFY(hit.click.mods.shift);
+        // clickAt and wheelAt (a gamepad's) report what the mouse reports at the same place.
+        const auto mouseEvents = events.size();
+        QVERIFY(map.clickAt({80, 200}, Qt::LeftButton, Qt::ControlModifier | Qt::ShiftModifier));
+        QCOMPARE(events.size(), 2 * mouseEvents);
+        for (qsizetype i = 0; i < mouseEvents; ++i) {
+            QCOMPARE(events[mouseEvents + i].kind, events[i].kind);
+            QCOMPARE(events[mouseEvents + i].click.over.ref, events[i].click.over.ref);
+            QCOMPARE(events[mouseEvents + i].click.button, events[i].click.button);
+        }
+        QVERIFY(map.wheelAt({80, 200}, -2));
+        QCOMPARE(events.size(), 2 * mouseEvents + 2);
+        QCOMPARE(events.back().kind, MapPointer::Wheel);
+        QCOMPARE(events.back().dy, -120.0f);
+        QCOMPARE(events.back().click.over.ref, 42u);
+        events.resize(mouseEvents);
+        // The 3x3 view is scaled up and letterboxed in this 320x240 widget. The centre is already in widget pixels,
+        // so scaling it again (the scale times half the presented size) would put it far off.
+        QCOMPARE(map.presentedCenter(), QPointF(160, 120));
         // Geometry and identity in a newer pending frame must not leak into picking.
         setFields(w.appearances[1], R"({"screenLoc":"EAST,NORTH","overlays":[2]})");
         w.appearances[2] = w.appearances[1];
