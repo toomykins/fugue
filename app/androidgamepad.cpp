@@ -46,14 +46,6 @@ std::mutex& gamepadMutex() {
 }
 AndroidGamepad* g_gamepad = nullptr;
 
-QString jstringToQString(JNIEnv* env, jstring s) {
-    if (!s) return {};
-    const jsize len = env->GetStringLength(s);
-    QString out(len, Qt::Uninitialized);
-    if (len > 0) env->GetStringRegion(s, 0, len, reinterpret_cast<jchar*>(out.data_ptr().data()));
-    return out;
-}
-
 int qtKeyForDirection(int bit) {
     switch (bit) {
         case gamepad::Up: return Qt::Key_Up;
