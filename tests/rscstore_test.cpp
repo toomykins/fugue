@@ -41,6 +41,24 @@ Bytes listOf(std::initializer_list<uint32_t> ids) {
     }
     return b;
 }
+std::vector<Bytes> filesOf(int seed, int n) {
+    std::vector<Bytes> v;
+    for (int i = 0; i < n; i++) v.push_back(bigFile(seed + i, 600 + size_t(i)));
+    return v;
+}
+Bytes listOfFiles(const std::vector<Bytes>& files) {
+    Bytes b;
+    for (const Bytes& f : files) {
+        putLe32(b, resId(f));
+        b.push_back(3);
+    }
+    return b;
+}
+std::vector<std::pair<const Bytes*, uint32_t>> recsOf(const std::vector<Bytes>& files, int from) {
+    std::vector<std::pair<const Bytes*, uint32_t>> v;
+    for (int i = from; i < from + 8; i++) v.push_back({&files[size_t(i)], resId(files[size_t(i)])});
+    return v;
+}
 Bytes offerFrame(uint32_t rid, uint32_t total, uint32_t size, const std::string& name, const std::string& params) {
     Bytes b;
     putLe32(b, rid);
@@ -431,9 +449,8 @@ private slots:
         QCOMPARE(r.p->inFlight(), size_t(7));                   // still exactly one background batch at DD
     }
 
-    // What the client needs now jumps the queue (ResourcePump::prioritize): a title-screen icon, a lobby song, a page's browse_rsc asset.
-    // These can be the last entries of a long list. The demanded id is declared at once, ahead of everything queued,
-    // without waiting for a background slot. DD then holds ahead of it only the bundle it is sending and one background batch.
+    // Demands jump the queued preload, but share DD's one unanswered declaration slot. They remain in
+    // 32-ordinal frames; failed answers requeue those ids rather than losing them.
     void demanded_id_jumps_ahead_of_9000_queued() {
         QTemporaryDir td;
         Rig r(td.path().toStdString() + "/rsc");
@@ -445,34 +462,28 @@ private slots:
             list.push_back(3);
         }
         r.p->onResList(list);
-        r.p->onFrame(offerFrame(0x61, 2, 1000, "resources", "##action=load_rsc"));  // batch 1 is being answered
-        QCOMPARE(r.count(C2S::ResourceDeclare), 2);                                 // batch 2 waits behind it
-        QCOMPARE(r.p->queued(), size_t(9000 - 16));
-        const int before = r.count(C2S::ResourceDeclare);
+        QCOMPARE(r.p->queued(), size_t(9000 - 8));
         r.p->prioritize({ids[8999], ids[5000], 0x99999999u});  // two queued entries, plus an id the list never offered
-        QCOMPARE(r.count(C2S::ResourceDeclare), before + 1);   // sent NOW: no transfer has completed
+        QCOMPARE(r.count(C2S::ResourceDeclare), 1);            // never overlap the unanswered preload
+        r.p->onFrame(offerFrame(0x61, 2, 1000, "resources", "##action=load_rsc"));  // first answer releases the slot
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);
         Bytes want;
         putLe32(want, 5000);
         putLe32(want, 8999);  // list order among the demanded
         QCOMPARE(r.sent.back().second, want);
-        QCOMPARE(r.p->queued(), size_t(9000 - 18));
-        r.p->prioritize({ids[8999]});  // already declared: ignored, nothing re-sent
-        QCOMPARE(r.count(C2S::ResourceDeclare), before + 1);
-        // demands have their own window, so a burst still goes out in batches
+        const int afterDemand = r.count(C2S::ResourceDeclare);
+        r.p->prioritize({ids[8999]});  // already declared: ignored, never duplicated
+        QCOMPARE(r.count(C2S::ResourceDeclare), afterDemand);
         std::vector<uint32_t> burst(ids.begin() + 1000, ids.begin() + 1300);
         r.p->prioritize(burst);
-        QCOMPARE(r.count(C2S::ResourceDeclare), before + 1 + 3);  // 4 urgent frames open at most (one already)
-        QCOMPARE(le32(&r.sent.back().second[0]), 1064u);          // 1000..1031, 1032..1063, 1064..1095
-        // While demands are queued the background fill waits behind them: the offer for the background frame DD holds sends nothing;
-        // the offer for the first demanded frame sends the next demanded one.
-        const int afterBurst = r.count(C2S::ResourceDeclare);
-        r.p->onFrame(dataFrame(0x61, 1, 2, 0, bigFile(9, 1000)));  // batch 1's bytes
-        r.serve(bigFile(10), "resources");                         // batch 2
-        QCOMPARE(r.count(C2S::ResourceDeclare), afterBurst);
-        r.serve(bigFile(20), "resources");  // the [5000, 8999] frame
-        QCOMPARE(r.count(C2S::ResourceDeclare), afterBurst + 1);
-        QCOMPARE(le32(&r.sent.back().second[0]), 1096u);
-        QCOMPARE(r.p->queued(), size_t(9000 - 18 - 128));
+        QCOMPARE(r.count(C2S::ResourceDeclare), afterDemand);  // queued demands wait for this answer
+        // Each offer answers exactly one declaration and opens the slot for the next urgent frame.
+        for (uint32_t i = 0; i < 2; ++i) {
+            const int beforeAnswer = r.count(C2S::ResourceDeclare);
+            r.p->onFrame(offerFrame(0x90 + i, 2, 1000, "resources", "##action=load_rsc"));
+            QCOMPARE(r.count(C2S::ResourceDeclare), beforeAnswer + 1);
+            QCOMPARE(le32(&r.sent.back().second[0]), 1000u + i * 32);
+        }
     }
 
     // A batch's gzip bundle holds one record per declared id, each ciphered under its own 0x000e id, which the record header does not carry.
@@ -514,41 +525,68 @@ private slots:
         Rig r(td.path().toStdString() + "/rsc");
         uint64_t now = 1000000;
         r.p->setClockForTest([&now] { return now; });
-        std::vector<Bytes> files;
-        std::vector<uint32_t> ids;
-        for (int i = 0; i < 24; i++) {
-            files.push_back(bigFile(500 + i, 600 + size_t(i)));
-            ids.push_back(resId(files.back()));
-        }
-        Bytes list;
-        for (uint32_t id : ids) {
-            putLe32(list, id);
-            list.push_back(3);
-        }
-        r.p->onResList(list);  // batch A = 0..7 declared
-        auto recsOf = [&](int from) {
-            std::vector<std::pair<const Bytes*, uint32_t>> v;
-            for (int i = from; i < from + 8; i++) v.push_back({&files[size_t(i)], ids[size_t(i)]});
-            return v;
-        };
-        // A's offer arrives and its (big) bundle starts streaming; B = 8..15 is declared behind it
-        r.p->onFrame(offerFrame(0xA00, 2, 0, "resources", "##action=load_rsc"));
-        QCOMPARE(r.count(C2S::ResourceDeclare), 2);
-        now += 31000;  // A is still streaming: B passes the expiry
+        const std::vector<Bytes> files = filesOf(500, 16);
+        r.p->onResList(listOfFiles(files));  // batch A = 0..7 declared, and never answered
+        now += 31000;
         r.p->tick();
         QCOMPARE(r.p->stats().declExpired, uint64_t(8));
-        QCOMPARE(r.count(C2S::ResourceDeclare), 3);  // its slot is free: C = 16..23 goes out
-        r.p->onFrame(dataFrame(0xA00, 1, 2, 0, r.bundleBytes(0xA00, recsOf(0))));  // A lands
-        r.serveBundle(0xB00, recsOf(8));  // DD answers B after all - late, not never
-        r.serveBundle(0xC00, recsOf(16));
-        QCOMPARE(r.p->stats().verified, uint64_t(24));
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // its slot is free: B = 8..15 goes out
+        r.serveBundle(0xA00, recsOf(files, 0));      // DD answers A after all - late, not never
+        r.serveBundle(0xB00, recsOf(files, 8));
+        QCOMPARE(r.p->stats().verified, uint64_t(16));
         QCOMPARE(r.p->stats().unverified, uint64_t(0));
         QCOMPARE(r.p->stats().offerMismatch, uint64_t(0));  // no offer was guessed onto the wrong batch
         QCOMPARE(r.p->stats().declExpired, uint64_t(0));    // answered: no longer counted as expired
         QCOMPARE(r.p->outstandingBatches(), size_t(0));
-        QCOMPARE(r.p->pending(), size_t(0));
     }
 
+    // DD answers a batch only after the bundle ahead of it has streamed. While that bundle keeps streaming, the batch behind
+    // it neither expires nor is declared again, and its offer is matched to it.
+    void batch_behind_a_streaming_bundle_does_not_age() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        const std::vector<Bytes> files = filesOf(520, 24);
+        r.p->onResList(listOfFiles(files));  // batch A = 0..7 declared
+        r.p->onFrame(offerFrame(0xA00, 3, 0, "resources", "##action=load_rsc"));  // A streams; B = 8..15 goes out
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);
+        const Bytes aBundle = r.bundleBytes(0xA00, recsOf(files, 0));
+        const uint32_t half = uint32_t(aBundle.size() / 2);
+        const Bytes aHead(aBundle.begin(), aBundle.begin() + half), aTail(aBundle.begin() + half, aBundle.end());
+        for (int i = 0; i < 5; ++i) {  // 55 s of a slow bundle: a data frame every 11 s
+            now += 11000;
+            r.p->tick();
+            r.p->onFrame(dataFrame(0xA00, 1, 3, 0, aHead));
+        }
+        QCOMPARE(r.p->stats().declExpired, uint64_t(0));
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // B still holds the slot: nothing overlaps it
+        r.p->onFrame(dataFrame(0xA00, 2, 3, half, aTail));  // A lands
+        r.serveBundle(0xB00, recsOf(files, 8));
+        r.serveBundle(0xC00, recsOf(files, 16));
+        QCOMPARE(r.p->stats().verified, uint64_t(24));
+        QCOMPARE(r.p->stats().unverified, uint64_t(0));
+        QCOMPARE(r.p->stats().offerMismatch, uint64_t(0));
+        QCOMPARE(r.count(C2S::ResourceDeclare), 3);
+    }
+
+    // A frame that keeps arriving, here a slow push nobody declared, holds an unanswered batch only up to a ceiling.
+    void trickling_frames_do_not_hold_a_lost_declaration_forever() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        r.p->onResList(listOf({resId(bigFile(41))}));  // declared, and never answered
+        const uint32_t push = 0x77;
+        r.p->onFrame(offerFrame(push, 3, 0, "p.dmi", "x"));  // never completes
+        for (int s = 1; s <= 31; ++s) {  // 310 s, a frame every 10 s
+            now += 10000;
+            r.p->tick();
+            r.p->onFrame(dataFrame(push, 1, 3, 0, bigFile(43, 100)));  // the same packet: a beat
+            if (s == 29) QCOMPARE(r.count(C2S::ResourceDeclare), 1);  // 290 s: the frames still hold it
+        }
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);  // past 5 minutes it is declared again
+    }
     // If DD answers PAST a batch (content names a later one), the guess is corrected and the skipped batch declared again.
     void offer_matched_by_content_not_position() {
         QTemporaryDir td;
@@ -603,6 +641,179 @@ private slots:
         Rig warm2(d);  // the name is learned for the NEXT join
         warm2.p->onResList(listOf({resId(a)}));
         QCOMPARE(warm2.count(C2S::ResourceDeclare), 0);
+    }
+
+    // The map asks for every icon file it lacks on every scene it prepares. A file that is declared and on its way is not
+    // here yet, and asking again must not declare it again.
+    void asking_for_a_file_on_its_way_does_not_declare_it_again() {
+        QTemporaryDir td;
+        const std::string d = td.path().toStdString() + "/rsc";
+        Rig r(d);
+        Bytes a = bigFile(30);
+        r.p->onResList(listOf({resId(a)}));
+        const int declares = r.count(C2S::ResourceDeclare);
+        Bytes out;
+        for (int ask = 0; ask < 3; ++ask) QVERIFY(!r.p->readStored(resId(a), out));
+        QCOMPARE(r.count(C2S::ResourceDeclare), declares);
+        QCOMPARE(r.p->pending(), size_t(1));
+        QCOMPARE(r.p->stats().cacheRedeclared, uint64_t(0));
+        r.serve(a, "a.dmi");
+        QVERIFY(r.p->readStored(resId(a), out));
+        // Stored, then lost from the disk: that is a vanished file, and it is declared again, once.
+        fs::remove(RscStore::pathFor(d, resId(a)));
+        QVERIFY(!r.p->readStored(resId(a), out));
+        QVERIFY(!r.p->readStored(resId(a), out));
+        QCOMPARE(r.p->stats().cacheRedeclared, uint64_t(1));
+    }
+
+    // One id declared, never answered. Past the expiry plus a backoff it is declared again, 3 more times (the backoff
+    // doubles); after that it is given up and the session stops asking, until a new ResourceList names it again.
+    void unanswered_declaration_is_retried_with_backoff_then_given_up() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        Bytes a = bigFile(31);
+        uint32_t id = resId(a);
+        r.p->onResList(listOf({id}));
+        std::vector<uint64_t> sentAt{now};
+        int lastCount = 1;
+        for (int s = 0; s < 400; ++s) {  // 400 s of silence, ticked once a second
+            now += 1000;
+            r.p->tick();
+            if (r.count(C2S::ResourceDeclare) != lastCount) {
+                lastCount = r.count(C2S::ResourceDeclare);
+                sentAt.push_back(now);
+            }
+        }
+        QCOMPARE(sentAt.size(), size_t(4));  // the declaration and 3 retries, then given up
+        QVERIFY(sentAt[1] - sentAt[0] >= 40000);                 // 30 s expiry + 10 s backoff
+        QVERIFY(sentAt[2] - sentAt[1] > sentAt[1] - sentAt[0]);  // and the backoff doubles
+        QVERIFY(sentAt[3] - sentAt[2] > sentAt[2] - sentAt[1]);
+        QCOMPARE(r.p->pending(), size_t(0));  // a given-up id does not hold a prefetch open
+        Bytes out;
+        QVERIFY(!r.p->readStored(id, out));  // the map keeps asking; it must not bring the duplicate queue back
+        QCOMPARE(r.count(C2S::ResourceDeclare), 4);
+        r.p->onResList(listOf({id}));  // a new list (a reboot) tries again
+        QCOMPARE(r.count(C2S::ResourceDeclare), 5);
+        r.serve(a, "a.dmi");
+        QVERIFY(r.p->readStored(id, out));
+    }
+
+    // A transfer dropped on a bad packet, or whose bytes do not hash to the declared id, frees its batch: the id it owed is
+    // declared again, not left missing.
+    void a_failed_transfer_lets_the_id_be_declared_again() {
+        for (const bool dropped : {true, false}) {
+            QTemporaryDir td;
+            Rig r(td.path().toStdString() + "/rsc");
+            const Bytes a = bigFile(32), wrong = bigFile(34);
+            const uint32_t id = resId(a);
+            r.p->onResList(listOf({id}));
+            r.p->onFrame(offerFrame(id, 2, 64, "a.dmi", "##action=load_rsc"));
+            // pkt 5 of 2 is inconsistent and drops the transfer; the other bytes do not hash to the id
+            r.p->onFrame(dataFrame(id, dropped ? 5 : 1, 2, 0, encodeResource(dropped ? a : wrong, id)));
+            QCOMPARE(dropped ? r.p->stats().protocolErrors : r.p->stats().unverified, uint64_t(1));
+            QCOMPARE(r.count(C2S::ResourceDeclare), 2);
+            r.serve(a, "a.dmi");
+            Bytes out;
+            QVERIFY(r.p->readStored(id, out));
+            QCOMPARE(out, a);
+        }
+    }
+
+    // A nameless cached entry is declared so the offer can teach its name. Reading it before that declaration is sent must
+    // not cancel the declaration, or the entry is declared again on every join.
+    void nameless_cached_entry_read_before_its_declaration_is_sent_still_learns_its_name() {
+        QTemporaryDir td;
+        const std::string d = td.path().toStdString() + "/rsc";
+        const Bytes a = bigFile(35);
+        {
+            Rig cold(d);
+            cold.p->onResList(listOf({resId(a)}));
+            cold.serve(a, "");  // nameless: it stays on disk without a name
+        }
+        Rig warm(d);
+        std::vector<Bytes> files = filesOf(70, 8);  // the first batch holds 8, so the cached entry waits behind them
+        files.push_back(a);
+        warm.p->onResList(listOfFiles(files));
+        Bytes out;
+        QVERIFY(warm.p->readStored(resId(a), out));
+        warm.serve(files[0], "f.dmi");  // answers the first batch; the queue moves on
+        const Bytes& second = warm.sent.back().second;
+        QCOMPARE(le32(&second[second.size() - 4]), 8u);  // the cached entry's ordinal is in it
+    }
+
+    // The server sends the offer and then stalls mid-transfer while the connection stays alive. No data frame for 15 s
+    // drops the transfer and declares the id again at once.
+    void stalled_transfer_is_dropped_after_the_idle_timeout() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        Bytes a = bigFile(37);
+        r.p->onResList(listOf({resId(a)}));
+        r.p->onFrame(offerFrame(resId(a), 2, uint32_t(a.size()), "a.dmi", "##action=load_rsc"));
+        now += 15000;
+        r.p->tick();  // exactly 15 s of silence: not yet
+        QCOMPARE(r.count(C2S::ResourceDeclare), 1);
+        now += 1000;
+        r.p->tick();
+        QCOMPARE(r.count(C2S::ResourceDeclare), 2);
+    }
+
+    // A push nobody declared (a browse_file) has no batch to fail, and stays until its data arrives, as before.
+    void a_push_nobody_declared_is_not_dropped_for_being_idle() {
+        QTemporaryDir td;
+        Rig r(td.path().toStdString() + "/rsc");
+        uint64_t now = 1000000;
+        r.p->setClockForTest([&now] { return now; });
+        Bytes a = bigFile(39);
+        const uint32_t id = resId(a);
+        const Bytes enc = encodeResource(a, id);
+        const uint32_t half = uint32_t(enc.size() / 2);
+        r.p->onFrame(offerFrame(id, 3, uint32_t(a.size()), "a.dmi", "x"));
+        r.p->onFrame(dataFrame(id, 1, 3, 0, Bytes(enc.begin(), enc.begin() + half)));
+        now += 60000;
+        r.p->tick();
+        r.p->onFrame(dataFrame(id, 2, 3, half, Bytes(enc.begin() + half, enc.end())));
+        QCOMPARE(r.p->stats().verified, uint64_t(1));
+    }
+
+    // A store that cannot be used (its directory is a file) fails every put. Declaring the ids again would only download
+    // them again, so nothing is requeued.
+    void unusable_store_does_not_requeue_the_id() {
+        QTemporaryDir td;
+        const std::string blocker = td.path().toStdString() + "/notadir";
+        { std::ofstream(blocker) << "x"; }
+        Rig r(blocker + "/rsc");
+        Bytes a = bigFile(38);
+        r.p->onResList(listOf({resId(a)}));
+        r.serve(a, "a.dmi");
+        QCOMPARE(r.p->stats().verified, uint64_t(0));
+        QCOMPARE(r.p->stats().unverified, uint64_t(0));  // the bytes were right
+        QCOMPARE(r.count(C2S::ResourceDeclare), 1);
+        QCOMPARE(r.p->pending(), size_t(0));
+    }
+
+    // A declaration copy left in the queue after its file was stored and then lost from the disk is not sent along with
+    // the new declaration.
+    void stale_declaration_copy_is_not_sent() {
+        QTemporaryDir td;
+        const std::string d = td.path().toStdString() + "/rsc";
+        Rig r(d);
+        const std::vector<Bytes> files = filesOf(80, 10);  // the first batch holds 8: ordinal 9 waits in the queue
+        r.p->onResList(listOfFiles(files));
+        const uint32_t id = resId(files[9]);
+        r.p->onFrame(offerFrame(id, 2, uint32_t(files[9].size()), "a.dmi", "x"));  // a push of it: no batch involved
+        r.p->onFrame(dataFrame(id, 1, 2, 0, encodeResource(files[9], id)));
+        fs::remove(RscStore::pathFor(d, id));
+        Bytes out;
+        QVERIFY(!r.p->readStored(id, out));  // declared again, behind the stale copy
+        r.serve(files[0], "f.dmi");
+        const Bytes& body = r.sent.back().second;
+        int sent = 0;
+        for (size_t i = 0; i + 4 <= body.size(); i += 4) sent += le32(&body[i]) == 9u;
+        QCOMPARE(sent, 1);
     }
 
     void corrupted_cache_entry_falls_back_to_the_wire() {

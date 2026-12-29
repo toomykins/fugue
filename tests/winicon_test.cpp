@@ -3,6 +3,7 @@
 // and once against a real ResourcePump for the prioritize hand-off.
 #include <QTemporaryDir>
 #include <QtTest>
+#include <algorithm>
 #include "tests/testmain.h"
 #include <map>
 #include "net/bytes.h"
@@ -157,8 +158,8 @@ private slots:
         QCOMPARE(f.reads, 0);  // bytes are read only once the file is stored
     }
 
-    // The icon's file can be the last of many more entries than the in-flight window; without prioritize it would wait
-    // behind all of them. With it, it is declared at once.
+    // The icon's file can be the last of many entries. prioritize moves it to the front,
+    // but it waits for the outstanding declaration to be answered before going on the wire.
     void wantedIdJumpsTheRealQueue() {
         QTemporaryDir td;
         std::vector<std::pair<uint16_t, Bytes>> sent;
@@ -226,7 +227,10 @@ private slots:
             d.insert(d.end(), enc.begin(), enc.end());
             p.onFrame(d);
         };
-        // Declared at once, before any transfer completes (its own urgent batch).
+        // The preload declaration owns the single unanswered slot, so prioritizing does not overlap it.
+        QCOMPARE(std::count_if(sent.begin(), sent.end(), [](const auto& s) { return s.first == C2S::ResourceDeclare; }), 1);
+        serve(files[0], "first.png");
+        // As soon as its response is offered, the urgent ordinal is sent before its data completes.
         Bytes last;
         for (auto& s : sent)
             if (s.first == C2S::ResourceDeclare) last = s.second;
