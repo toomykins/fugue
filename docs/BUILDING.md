@@ -243,7 +243,7 @@ to `PATH`; `GRADLE_OPTS=-Dorg.gradle.daemon=false` avoids a lingering Gradle dae
 ```bash
 cmake -S . -B build/android -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE=<NDK>/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
   -DANDROID_SDK_ROOT=<SDK> -DANDROID_NDK_ROOT=<NDK> \
   "-DCMAKE_PREFIX_PATH=<Qt>/6.11.3/android_arm64_v8a;<vcpkg>/installed/arm64-android" \
   -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
@@ -288,7 +288,8 @@ ship in `assets/media/`. Without a vcpkg root, `-DFUGUE_OPENMPT=OFF` is always a
 
 The APK is ``build/android/app/android-build/fugue-android.apk``. Without further options this is a debug-deployment build,
 signed with the Android debug key (fine for your own device and for `adb install`). Delete
-`build/android/app/android-build` before packaging again if you changed Java or resource files.
+`build/android/app/android-build` before packaging again if you changed Java or resource files. The version name is the
+project version; a test build can append a suffix with `-DFUGUE_ANDROID_VERSION_SUFFIX=-port6`.
 
 **Release signing.** Add `-DCMAKE_BUILD_TYPE=Release -DFUGUE_RELEASE=ON -DQT_ANDROID_DEPLOYMENT_TYPE=Release
 -DQT_ANDROID_SIGN_APK=ON` to the configure line, and export your own keystore for the packaging step only:
@@ -301,11 +302,11 @@ export QT_ANDROID_KEYSTORE_KEY_PASS=<password>
 cmake --build build/android --target fugue-android_make_apk
 ```
 
-Release APKs on this fork are signed with a private key that is never committed. A build you sign yourself
+A release APK is signed with a private key that is never committed. A build you sign yourself
 is a different app identity to Android (it will not update over, or be updated by, a differently signed install).
 Check a result with `apksigner verify --verbose --print-certs <apk>` and `aapt dump badging <apk>`.
 
-The host-side suites (`fugue_tests browse input clientmenu gamepadmap popupgeometry logredact`) build and run on the desktop;
+The host-side suites (`fugue_tests audio_gate backdecision browse clientmenu compact exitinfo gamepadmap imeinset input logredact popupgeometry`) build and run on the desktop;
 the Android-only code paths need a device.
 
 ## Tests

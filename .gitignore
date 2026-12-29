@@ -11,8 +11,5 @@ local.properties
 *.apk
 *.aab
 *.idsig
-key.txt
-identity-*
 fugue.log
-maps.log
 session.log

@@ -70,6 +70,7 @@ void androidBackSetGameWindow(QWidget* window) {
 }
 
 bool androidBackHandle() {
+    if (!qApp) return false;  // Back can arrive before the QApplication exists or after it is gone
     const bool popup = shell::androidHasOpenPopup();
     const bool confirm = g_confirmOpen.load();
     const bool game = g_gameActive.load();

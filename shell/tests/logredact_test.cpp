@@ -107,21 +107,21 @@ private slots:
         QCOMPARE(redactLine(prose), prose);
         QCOMPARE(redactLine("sign out of your account (settings)"), QString("sign out of your account (settings)"));
     }    void worldLinkTokensAreHidden() {
-        // the lines of toomykins/fugue#38 (a tiny redirect page on NSV13)
+        // the lines of toomykins/fugue#38 (a tiny redirect page)
         const QString hex = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
-        QCOMPARE(redactLine("[browser-android] pane=3 byond intercept byond://Game.nsv.beestation13.com:1337?token=" + hex),
-                 QString("[browser-android] pane=3 byond intercept byond://Game.nsv.beestation13.com:1337?<params>"));
-        QCOMPARE(redactLine("[browse] page link to another world: byond://game.nsv.beestation13.com:1337?token=" + hex),
-                 QString("[browse] page link to another world: byond://game.nsv.beestation13.com:1337?<params>"));
-        QCOMPARE(redactLine("[app] world link byond://game.nsv.beestation13.com:1337?token=" + hex + ": joining"),
-                 QString("[app] world link byond://game.nsv.beestation13.com:1337?<params>: joining"));
+        QCOMPARE(redactLine("[browser-android] pane=3 byond intercept byond://Game.example.org:1337?token=" + hex),
+                 QString("[browser-android] pane=3 byond intercept byond://Game.example.org:1337?<params>"));
+        QCOMPARE(redactLine("[browse] page link to another world: byond://game.example.org:1337?token=" + hex),
+                 QString("[browse] page link to another world: byond://game.example.org:1337?<params>"));
+        QCOMPARE(redactLine("[app] world link byond://game.example.org:1337?token=" + hex + ": joining"),
+                 QString("[app] world link byond://game.example.org:1337?<params>: joining"));
         QCOMPARE(redactLine("[link] world byond://h:6003/?a=1&b=2: joining h:6003 in this window"),
                  QString("[link] world byond://h:6003/?<params>: joining h:6003 in this window"));
         // cut mid-token by a length limit
         QCOMPARE(redactLine("intercept byond://h:6003?token=0f1e2d"), QString("intercept byond://h:6003?<params>"));
         // the address and the other byond:// calls stay readable
-        QCOMPARE(redactLine("[app] world redirect -> game.nsv.beestation13.com:1337 (params redacted)"),
-                 QString("[app] world redirect -> game.nsv.beestation13.com:1337 (params redacted)"));
+        QCOMPARE(redactLine("[app] world redirect -> game.example.org:1337 (params redacted)"),
+                 QString("[app] world redirect -> game.example.org:1337 (params redacted)"));
         QCOMPARE(redactLine("[browser-android] pane=3 byond intercept byond://winset?command=.quit"),
                  QString("[browser-android] pane=3 byond intercept byond://winset?command=.quit"));
     }

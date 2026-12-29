@@ -18,6 +18,7 @@ import android.webkit.WebViewClient;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Native Android WebView wrapper for Fugue's browser panes.
@@ -30,6 +31,7 @@ import java.util.concurrent.TimeUnit;
 public final class FugueWebViewController {
     private static final String TAG = "FugueWebViewController";
     private static final long CREATE_TIMEOUT_SECONDS = 5;
+    private static final int CREATE_PENDING = 0, CREATE_DONE = 1, CREATE_CANCELLED = 2;
 
     private final Activity mActivity;
     private final long mNativeId;
@@ -42,20 +44,41 @@ public final class FugueWebViewController {
         mNativeId = nativeId;
     }
 
-    /** Creates the controller and its WebView on the Android UI thread, with a bounded wait on the caller. */
+    /**
+     * Creates the controller and its WebView on the Android UI thread. Called on that thread it builds the view
+     * directly (waiting for itself would deadlock); from any other it waits a bounded time, and a view that is
+     * only finished after the wait gave up is destroyed at once instead of leaking.
+     */
     public static FugueWebViewController create(Activity activity, long nativeId) {
         if (activity == null) {
             Log.e(TAG, "create: null activity");
             return null;
         }
-        final FugueWebViewController[] result = new FugueWebViewController[1];
-        final Throwable[] failure = new Throwable[1];
-        final CountDownLatch ready = new CountDownLatch(1);
-        activity.runOnUiThread(() -> {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
             try {
                 FugueWebViewController controller = new FugueWebViewController(activity, nativeId);
                 controller.initOnUiThread();
-                result[0] = controller;
+                return controller;
+            } catch (Throwable t) {
+                Log.e(TAG, "create failed", t);
+                return null;
+            }
+        }
+        final FugueWebViewController[] result = new FugueWebViewController[1];
+        final Throwable[] failure = new Throwable[1];
+        final CountDownLatch ready = new CountDownLatch(1);
+        final AtomicInteger state = new AtomicInteger(CREATE_PENDING);
+        activity.runOnUiThread(() -> {
+            try {
+                if (state.get() == CREATE_CANCELLED) return;
+                FugueWebViewController controller = new FugueWebViewController(activity, nativeId);
+                controller.initOnUiThread();
+                if (state.compareAndSet(CREATE_PENDING, CREATE_DONE)) {
+                    result[0] = controller;
+                } else {
+                    Log.e(TAG, "create finished after the caller gave up: view destroyed");
+                    controller.destroy();
+                }
             } catch (Throwable t) {
                 failure[0] = t;
                 Log.e(TAG, "create failed", t);
@@ -64,12 +87,15 @@ public final class FugueWebViewController {
             }
         });
         try {
-            if (!ready.await(CREATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            if (!ready.await(CREATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    && state.compareAndSet(CREATE_PENDING, CREATE_CANCELLED)) {
                 Log.e(TAG, "create timed out waiting for Android UI thread");
                 return null;
             }
+            ready.await();  // timed out only as the view finished: the UI thread is done with it
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            state.set(CREATE_CANCELLED);
             Log.e(TAG, "create interrupted", e);
             return null;
         }
@@ -79,7 +105,6 @@ public final class FugueWebViewController {
         }
         return result[0];
     }
-
     public WebView getWebView() {
         return mWebView;
     }

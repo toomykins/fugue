@@ -10,10 +10,10 @@ private slots:
     void redactsWorldLinks_data() {
         QTest::addColumn<QString>("in");
         QTest::addColumn<QString>("want");
-        QTest::newRow("reporter") << "[browser-android] byond://Game.nsv.beestation13.com:1337?token=abc"
-                                  << "[browser-android] byond://Game.nsv.beestation13.com:1337?<params>";
-        QTest::newRow("browse") << "[browse] byond://game.nsv.beestation13.com:1337?token=abc&x=1"
-                                << "[browse] byond://game.nsv.beestation13.com:1337?<params>";
+        QTest::newRow("reporter") << "[browser-android] byond://Game.example.org:1337?token=abc"
+                                  << "[browser-android] byond://Game.example.org:1337?<params>";
+        QTest::newRow("browse") << "[browse] byond://game.example.org:1337?token=abc&x=1"
+                                << "[browse] byond://game.example.org:1337?<params>";
         QTest::newRow("slash") << "[app] world link byond://h:6003/?whatever=1: ok"
                                << "[app] world link byond://h:6003/?<params>: ok";
         QTest::newRow("upper scheme") << "BYOND://h:6003?k=v" << "BYOND://h:6003?<params>";

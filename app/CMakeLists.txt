@@ -6,6 +6,10 @@ if(ANDROID)
   file(GLOB app_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
   list(FILTER app_srcs EXCLUDE REGEX "/(launcher|webcheck)\\.cpp$")
   qt_add_executable(fugue-android ${app_srcs})
+  # versionName is the project version; a test build appends a suffix (-DFUGUE_ANDROID_VERSION_SUFFIX=-port6). versionCode
+  # grows with the project version: major*10000 + minor*100 + patch.
+  set(FUGUE_ANDROID_VERSION_SUFFIX "" CACHE STRING "suffix of the Android versionName, empty for a release")
+  math(EXPR fugue_android_version_code "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
   target_compile_options(fugue-android PRIVATE -fno-omit-frame-pointer)
   target_link_libraries(fugue-android PRIVATE
     fugue_shell fugue_audio fugue_net fugue_proto fugue_model fugue_skin fugue_canon fugue_account fugue_pager
@@ -15,8 +19,8 @@ if(ANDROID)
     QT_ANDROID_PACKAGE_NAME "io.github.toomykins.fugue"
     QT_ANDROID_APP_NAME "Fugue"
     QT_ANDROID_APP_ICON "@mipmap/ic_launcher"
-    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}-port5"
-    QT_ANDROID_VERSION_CODE "8"
+    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}${FUGUE_ANDROID_VERSION_SUFFIX}"
+    QT_ANDROID_VERSION_CODE "${fugue_android_version_code}"
     QT_ANDROID_MIN_SDK_VERSION "28"
     QT_ANDROID_TARGET_SDK_VERSION "34"
     QT_ANDROID_COMPILE_SDK_VERSION "36"

@@ -95,10 +95,3 @@ if(NOT _fugue_openmpt STREQUAL "OFF")
 elseif(ANDROID)
   message(STATUS "fugue-android: Android build without tracker support (FUGUE_OPENMPT=OFF): MOD/S3M/XM/IT music will be refused")
 endif()
-
-# MP3 (audio/mp3.cpp): decoded with the vendored dr_mp3 (public domain / MIT-0). ON on every platform; OFF refuses MP3 as
-# unsupported, as before.
-option(FUGUE_MP3 "MP3 playback through dr_mp3" ON)
-if(FUGUE_MP3)
-  target_compile_definitions(fugue_audio PRIVATE FUGUE_HAVE_MP3=1)
-endif()
