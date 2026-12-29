@@ -3,7 +3,8 @@
 // a WAV file.
 //
 // The decoder is chosen by magic bytes, not filename: a `.ogg` resource may hold another format. Ogg decoding uses
-// stb_vorbis (audio/third_party); tracker modules use libopenmpt and MIDI uses the built-in synth.
+// stb_vorbis and MP3 uses dr_mp3 (both in audio/third_party); tracker modules use libopenmpt and MIDI uses the
+// built-in synth.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -14,8 +15,8 @@
 
 namespace fugue::audio {
 
-// A sequenced source rendered on demand: a MIDI score or tracker module (a looping one has no
-// length to hold as PCM). One per playing voice; only the mixer touches it, under its lock.
+// A source rendered on demand: a MIDI score, a tracker module (a looping one has no length to hold as PCM), or a long
+// Ogg or MP3 file decoded a little at a time. One per playing voice; only the mixer touches it, under its lock.
 class Stream {
 public:
     virtual ~Stream() = default;
@@ -32,7 +33,10 @@ struct Clip {
     std::vector<float> samples;
     std::string format;  // "ogg", "wav", "mod", ... - reporting only
     std::function<std::unique_ptr<Stream>(bool loop)> open;
-    size_t sourceBytes = 0;  // what `open` holds (the score or module file), for the clip cache's budget
+    size_t sourceBytes = 0;  // what `open` holds (the score, module or file bytes), for the clip cache's budget
+    // The sample rate of a stream of a sampled file (Ogg, MP3), so that `sound.frequency` means what it does for a PCM clip.
+    // 0 = the mixer's own (MIDI, modules). A stream only goes forward: reverse plays forward and ping-pong loops.
+    int streamRate = 0;
     bool streamed() const { return bool(open); }
     size_t frames() const { return channels > 0 ? samples.size() / size_t(channels) : 0; }
 };
@@ -42,13 +46,20 @@ struct Clip {
 std::string sniff(ByteSpan b);
 
 // Decode by magic bytes. nullptr on failure with `err` set. `unsupported` marks a recognised-but-refused container (e.g.
-// MP3, asynchronous MIDI tracks, tracker modules without libopenmpt) or an unrecognised one, as opposed to a corrupt file of a supported
+// asynchronous MIDI tracks, tracker modules without libopenmpt) or an unrecognised one, as opposed to a corrupt file of a supported
 // type. These are counted separately so unplayable sounds are reportable.
 std::shared_ptr<const Clip> decode(ByteSpan b, std::string* err = nullptr, bool* unsupported = nullptr);
 
 std::shared_ptr<const Clip> decodeWav(ByteSpan b, std::string* err, bool* unsupported);
 std::shared_ptr<const Clip> decodeMidi(ByteSpan b, std::string* err, bool* unsupported);
 std::shared_ptr<const Clip> decodeOgg(ByteSpan b, std::string* err);
+std::shared_ptr<const Clip> decodeMp3(ByteSpan b, std::string* err);
+// A file that would decode to more than this many bytes of float (frames x channels x 4: about 68 s of 44.1 kHz stereo) is
+// streamed, not decoded whole. A short effect stays a cached PCM clip; a song is decoded while it plays, so the clip
+// cache (player.cpp, 64 MB) holds its file, not 100 MB of float.
+constexpr size_t kStreamAboveBytes = size_t(24) << 20;
+size_t streamThresholdBytes();                  // kStreamAboveBytes unless a test lowered it
+void setStreamThresholdForTests(size_t bytes);  // 0 restores the default
 // A tracker module as a streamed Clip. Refused as unsupported when this build has no libopenmpt (FUGUE_OPENMPT,
 // audio/CMakeLists.txt).
 std::shared_ptr<const Clip> decodeModule(ByteSpan b, const std::string& kind, std::string* err, bool* unsupported);

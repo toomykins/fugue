@@ -1,4 +1,6 @@
 #include "audio/clip.h"
+#include "audio/pcmstream.h"
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -31,7 +33,11 @@ std::string sniff(ByteSpan b) {
     if (at(b, 0, "RIFF") && at(b, 8, "WAVE")) return "wav";
     if (at(b, 0, "MThd")) return "midi";
     if (at(b, 0, "ID3")) return "mp3";
-    if (b.size() >= 2 && b[0] == 0xff && (b[1] & 0xe0) == 0xe0) return "mp3";
+    // An MPEG audio frame header: 11 sync bits, then a valid version (not 01), layer (not 00), bitrate index (not 1111)
+    // and sample-rate index (not 11). Looser, an AAC ADTS stream (0xff 0xf1) would pass.
+    if (b.size() >= 4 && b[0] == 0xff && (b[1] & 0xe0) == 0xe0 && ((b[1] >> 3) & 3) != 1 && ((b[1] >> 1) & 3) != 0 &&
+        (b[2] >> 4) != 0xf && ((b[2] >> 2) & 3) != 3)
+        return "mp3";
     if (at(b, 0, "fLaC")) return "flac";
     if (at(b, 0, "FORM")) return "aiff";
     if (at(b, 0, "Extended Module: ")) return "xm";
@@ -57,9 +63,56 @@ std::shared_ptr<const Clip> decode(ByteSpan b, std::string* err, bool* unsupport
     if (k == "wav") return decodeWav(b, err, unsupported);
     if (k == "mod" || k == "s3m" || k == "xm" || k == "it") return decodeModule(b, k, err, unsupported);
     if (k == "midi") return decodeMidi(b, err, unsupported);
+    if (k == "mp3") return decodeMp3(b, err);
     fail(err, unsupported, k.empty() ? "unrecognised container (" + std::to_string(b.size()) + " bytes)" : k, true);
     return nullptr;
 }
+
+namespace {
+std::atomic<size_t> g_streamThreshold{0};
+
+// One Ogg decoder over the shared file bytes, as a PcmSource: stereo float at the file's rate, restartable for a loop.
+class OggSource : public PcmSource {
+public:
+    explicit OggSource(std::shared_ptr<const Bytes> data) : data_(std::move(data)) {
+        int e = 0;
+        v_ = stb_vorbis_open_memory(data_->data(), int(data_->size()), &e, nullptr);
+        if (v_) {
+            channels_ = stb_vorbis_get_info(v_).channels;
+            rate = int(stb_vorbis_get_info(v_).sample_rate);
+        }
+    }
+    ~OggSource() override {
+        if (v_) stb_vorbis_close(v_);
+    }
+    bool ok() const { return v_ && channels_ > 0 && rate > 0; }
+    size_t pull(float* out, size_t frames) override {
+        if (!ok()) return 0;
+        // A corrupt page ends the stream (returns 0). Mono is asked for as one channel and spread to both, since asking for
+        // two would leave the right one silent; more than two channels give their first two.
+        if (channels_ == 1) {
+            const int n = stb_vorbis_get_samples_float_interleaved(v_, 1, out, int(frames));
+            if (n <= 0) return 0;
+            for (size_t i = size_t(n); i-- > 0;) out[i * 2] = out[i * 2 + 1] = out[i];  // backwards, in place
+            return size_t(n);
+        }
+        const int n = stb_vorbis_get_samples_float_interleaved(v_, 2, out, int(frames * 2));
+        return n > 0 ? size_t(n) : 0;
+    }
+    bool restart() override { return v_ && stb_vorbis_seek_start(v_) != 0; }
+
+private:
+    std::shared_ptr<const Bytes> data_;
+    stb_vorbis* v_ = nullptr;
+    int channels_ = 0;
+};
+}  // namespace
+
+size_t streamThresholdBytes() {
+    const size_t t = g_streamThreshold.load();
+    return t ? t : kStreamAboveBytes;
+}
+void setStreamThresholdForTests(size_t bytes) { g_streamThreshold = bytes; }
 
 std::shared_ptr<const Clip> decodeOgg(ByteSpan b, std::string* err) {
     int e = 0;
@@ -78,14 +131,36 @@ std::shared_ptr<const Clip> decodeOgg(ByteSpan b, std::string* err) {
         fail(err, nullptr, "ogg: nonsense format", false);
         return nullptr;
     }
+    // A long file is not decoded here but streamed: the clip keeps the file bytes and every playing voice decodes its own way
+    // through them. "Long" is the decoded size. The length comes from the last page; if the file has none it is found out
+    // while decoding.
+    const size_t thresholdFrames = streamThresholdBytes() / (size_t(c->channels) * sizeof(float));
+    bool stream = stb_vorbis_stream_length_in_samples(v) > thresholdFrames;
     std::vector<float> buf(size_t(4096) * size_t(c->channels));
-    for (;;) {
+    while (!stream) {
         int n = stb_vorbis_get_samples_float_interleaved(v, c->channels, buf.data(), int(buf.size()));
         if (n <= 0) break;
         c->samples.insert(c->samples.end(), buf.begin(), buf.begin() + long(n) * c->channels);
+        if (c->frames() > thresholdFrames) stream = true;
     }
     stb_vorbis_close(v);
-    return c;
+    if (!stream) return c;
+    auto data = std::make_shared<const Bytes>(b.begin(), b.end());
+    if (!OggSource(data).ok()) {  // a voice that cannot start would be silent
+        fail(err, nullptr, "ogg: cannot stream", false);
+        return nullptr;
+    }
+    auto s = std::make_shared<Clip>();
+    s->streamRate = c->rate;
+    s->channels = 2;
+    s->format = "ogg";
+    s->sourceBytes = b.size();
+    s->open = [data](bool loop) -> std::unique_ptr<Stream> {
+        auto src = std::make_unique<OggSource>(data);
+        if (!src->ok()) return nullptr;
+        return std::make_unique<ResampledStream>(std::move(src), loop);
+    };
+    return s;
 }
 
 // WAV parsing walks the chunks (a LIST chunk may sit between fmt and data). It reads PCM u8/s16/s24/s32 and IEEE

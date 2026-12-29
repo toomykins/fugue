@@ -10,6 +10,8 @@
 //     attenuates outside it. Azimuth x/hypot(x,z) is added to pan. Balance is linear.
 //   - Tracker modules play as a Stream (clip.h), not samples. Repeat 1 and 2 both loop by the song's order list, so
 //     ping-pong and negative frequency play forwards.
+//   - A stream of a sampled file (a long Ogg or MP3) has its file's own rate (Clip::streamRate), so frequency means what it does
+//     for PCM. It only goes forward: reverse plays forward and ping-pong loops.
 //   - Not implemented: sound.atom tracking, environment/echo, the STREAM status bit, offset/pitch, on-end callbacks.
 #pragma once
 #include <cstdint>
