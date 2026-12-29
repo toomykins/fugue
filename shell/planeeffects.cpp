@@ -140,7 +140,9 @@ PlaneEffects decodePlaneEffects(const proto::Appearance& fields, bool masterTree
     const SceneAppearance appearance(fields);
     out.supported &= fields.renderSource.empty() && fields.maptext.empty() &&
                      (masterTreeGrouping || (!appearance.keepTogether && !appearance.keepApart)) &&
-                     !appearance.visFlags && appearance.blend <= 4;
+                     // VIS_INHERIT_PLANE (0x10) only matters to an atom shown through someone's vis_contents; /tg/ sets
+                     // it on every atom, plane masters included, so it must not refuse the plane master itself.
+                     (appearance.visFlags & ~0x10u) == 0 && appearance.blend <= 4;
     for (const auto& var : fields.vars)
         if (var.bit == 0x400) {
             const auto& bytes = var.data;
