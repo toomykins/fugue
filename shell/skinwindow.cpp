@@ -1839,7 +1839,7 @@ void SkinWindow::placeStatusShowButton() {
             break;
         }
     }
-    const bool hasNativeStatusSelector = !statusInfoKey_.empty() || !statusBrowserKey_.empty();
+    const bool hasNativeStatusSelector = (!statusInfoKey_.empty() && !statView_.tabs.isEmpty()) || !statusBrowserKey_.empty();
     const bool sharedTopRow = !vert && topMenu && hasNativeStatusSelector &&
         box.x1 >= topMenu->geometry().right() + 1 + 173;
     nativeStatusToolbar_ = sharedTopRow;
@@ -1947,6 +1947,30 @@ void SkinWindow::placeStatusShowButton() {
         statusHide_->raise();
     } else {
         statusHide_->hide();
+    }
+    if (sharedTopRow) {
+        std::vector<QWidget*> row{topMenu, statusShow_};
+        const size_t splitDot = statusPath_.rfind('.');
+        const std::string toolbarWindow =
+            splitDot == std::string::npos ? std::string() : statusPath_.substr(0, splitDot);
+        const skin::SkinSnapshot snapshot = live_->snapshot();
+        for (const skin::Control& c : snapshot.tree.controls) {
+            if (c.type != "BUTTON" || c.window != toolbarWindow || !c.top.empty() || !c.visible || c.offPane ||
+                c.rect.empty() || c.rect.y0 > 4 || folded_.count(c.window + "." + c.name))
+                continue;
+            const auto it = widgets_.find(c.window + "." + c.name);
+            if (it != widgets_.end() && std::find(row.begin(), row.end(), it->second) == row.end()) row.push_back(it->second);
+        }
+        if (statusHide_->isVisible()) row.push_back(statusHide_);
+        int left = row.front()->geometry().left(), right = row.front()->geometry().right();
+        for (QWidget* widget : row) {
+            left = std::min(left, widget->geometry().left());
+            right = std::max(right, widget->geometry().right());
+        }
+        const int targetLeft = statusSplit_.box.x0 + (statusSplit_.box.dx() - (right - left + 1)) / 2;
+        const int shift = targetLeft - left;
+        if (shift)
+            for (QWidget* widget : row) widget->move(widget->x() + shift, widget->y());
     }
 }
 

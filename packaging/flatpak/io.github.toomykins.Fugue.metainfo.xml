@@ -39,6 +39,7 @@
   <supports>
     <control>keyboard</control>
     <control>pointing</control>
+    <control>gamepad</control>
   </supports>
   <requires>
     <internet>always</internet>
@@ -48,6 +49,16 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.6.0" date="2026-12-29">
+      <description>
+        <p>Gamepads work: the left stick and d-pad walk, the right stick zooms, A, B and X click the middle of the map,
+        and Start opens the client menu. MP3 and MIDI music plays, and long songs are decoded while they play. Joining
+        a server with an empty cache is faster, and files that get lost on the way are asked for again. Statues of
+        creatures draw, plane masters of games made from /tg/ no longer vanish, and one sprite that cannot be drawn no
+        longer blanks the map. Typed verbs match without regard to capitals. Worlds are told your own time zone.
+        Damaged sound files are refused.</p>
+      </description>
+    </release>
     <release version="0.5.10" date="2026-12-07">
       <description>
         <p>A world's client.script now applies: its style sheet styles the chat, its macros bind keys, and its welcome

@@ -1,5 +1,5 @@
 // Long Ogg Vorbis and MP3 files as Streams (see clip.h): decoded a little at a time while they play instead of whole into a
-// float vector (a 5 MB lobby song would be 50-150 MB of float). One decoder per playing voice, over the file's shared bytes.
+// float vector. One decoder per playing voice, over the file's shared bytes.
 //
 // A decoder is a PcmSource: it yields interleaved stereo float at the file's own rate and can restart from the beginning (a
 // looping voice). ResampledStream adapts one to Stream::read(rate, frames, out), which asks for `frames` frames "at `rate` Hz":
@@ -7,7 +7,6 @@
 // resampled here (linear interpolation, as the mixer does for a PCM clip).
 #pragma once
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <vector>
@@ -55,7 +54,7 @@ public:
     }
 
 private:
-    // Makes at least `want` frames available at in_ (refilling from the source, restarting a looping one at its end).
+    // Makes at least `want` frames available at in_, refilling from the source and restarting a looping one at its end.
     bool fill(size_t want) {
         while (in_.size() / 2 < want) {
             if (ended_) return false;

@@ -68,7 +68,7 @@ QByteArray fakeTombstone() {
     t += pbMsg(16, entry);
     // the parts that can hold secrets: logcat, open files, mappings, memory dumps
     t += pbMsg(18, QByteArray("I/Fugue: Authorization: Bearer eyJhbGciOiJI") + QByteArray("UzI1NiJ9.TOKENPAYLOAD.SIGNATURE"));
-    t += pbMsg(18, "D/Net: password=placeholdervalue&user=JohnDoe");
+    t += pbMsg(18, "D/Net: password=placeholdervalue&user=ExamplePlayer");
     t += pbMsg(19, "Cookie: session=COOKIEVALUE123; csrftoken=ABCDEF");
     t += pbMsg(21, pbMsg(1, "/data/user/0/io.github.toomykins.fugue/files/key.txt") + pbMsg(2, fakeGhToken("MEMORYDUMPSECRET")));
     t += pbMsg(22, pbMsg(1, QByteArray("token=") + fakeSkLive() + QByteArray("-123456789")));
@@ -294,35 +294,35 @@ private slots:
     void theSectionAsTheUserWouldCopyIt() {
         const QString trace =
             "Build fingerprint: 'google/panther/panther:16/BP4A/12345:user/release-keys'\npid: 4242, tid: 4290, name: Fugue-audio  >>> io.github.toomykins.fugue <<<\n"
-            "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000010\nAbort message: (none) for JohnDoe at http://127.0.0.1:41999/0123456789abcdef0123456789abcdef/\n"
-            "backtrace:\n      #00 pc 000000000007f2c4  /data/app/~~x==/io.github.toomykins.fugue-y==/lib/arm64/libfugue-android_arm64-v8a.so (fugue::audio::MidiPlayer::read+84)\n"
+            "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000010\nAbort message: (none) for ExamplePlayer at http://127.0.0.1:41999/0123456789abcdef0123456789abcdef/\n"
+            "backtrace:\n      #00 pc 000000000007f2c4  /data/app/~~x==/io.github.toomykins.fugue-y==/lib/arm64/libfugue-android_arm64-v8a.so (fugue::audio::MidiStream::pull+84)\n"
             "      #01 pc 00000000000912a8  /data/app/~~x==/io.github.toomykins.fugue-y==/lib/arm64/libfugue-android_arm64-v8a.so (fugue::audio::Mixer::render+212)\n"
             "x0  0000007123456789  x1  00000071aabbccdd\nmemory near x0:\n    0000007123456780 6a6f686e646f6500\n";
-        const QList<QJsonObject> recs = {record("CRASH_NATIVE", 5, 11, 1766000000000, "crash: Fugue-audio account=JohnDoe", trace),
+        const QList<QJsonObject> recs = {record("CRASH_NATIVE", 5, 11, 1766000000000, "crash: Fugue-audio account=ExamplePlayer", trace),
                                          record("EXIT_SELF", 1, 0, 1765990000000, "")};
-        const QString log = "=== RUN START 2026-12-16T09:00:00 ===\n[android] version=0.5.10 device=Pixel\n[session] connected to 10.0.0.5:7777 account=JohnDoe\n"
-                            "[android] SkinWindow: shown\n[audio] midi: soundfont loaded (fugue-gm.sf3, 3299532 bytes, 22 presets, 390 ms)\n"
+        const QString log = "=== RUN START 2026-12-16T09:00:00 ===\n[android] version=0.5.10 device=Pixel\n[session] connected to 10.0.0.5:7777 account=ExamplePlayer\n"
+                            "[android] SkinWindow: shown\n[android sink: opened rate=48000]\n"
                             "=== RUN START 2026-12-16T10:00:00 ===\n[android] version=0.5.10\n";
         const QString text = formatSection(parse(infoJson(recs)), 1766000600000) + previousRunSection(log);
-        const QString shown = fugue::shell::logredact::redactLog(text, QStringList() << "JohnDoe");
+        const QString shown = fugue::shell::logredact::redactLog(text, QStringList() << "ExamplePlayer");
         qInfo("\n%s", qPrintable(shown));
-        QVERIFY(!shown.contains("JohnDoe") && !shown.contains("0123456789abcdef0123456789abcdef"));
-        QVERIFY(shown.contains("MidiPlayer::read+84"));
+        QVERIFY(!shown.contains("ExamplePlayer") && !shown.contains("0123456789abcdef0123456789abcdef"));
+        QVERIFY(shown.contains("MidiStream::pull+84"));
         QVERIFY(!shown.contains("memory near") && !shown.contains("6a6f686e"));
     }
     // Everything the section shows goes through logredact before the viewer or the clipboard has it.
     void theWholeSectionIsRedacted() {
         const QString trace =
-            "Abort message: bad session http://127.0.0.1:34567/0123456789abcdef0123456789abcdef/index for JohnDoe key identity-jknpj\n"
+            "Abort message: bad session http://127.0.0.1:34567/0123456789abcdef0123456789abcdef/index for ExamplePlayer key identity-ExampleKey\n"
             "  native: #00 pc 0000000000012345  /data/app/x/lib/libfugue.so (account=ExampleKey+4)\n";
-        const QByteArray j = infoJson({record("CRASH_NATIVE", 5, 6, 1766000000000, "Abort: account=ExampleKey session for JohnDoe", trace)});
+        const QByteArray j = infoJson({record("CRASH_NATIVE", 5, 6, 1766000000000, "Abort: account=ExampleKey session for ExamplePlayer", trace)});
         const QString text = formatSection(parse(j), 1766000600000) +
-                             previousRunSection("=== RUN START a ===\n[app] account JohnDoe: identity from key.txt\naccount=ExampleKey\n=== RUN START b ===\n");
-        const QString out = fugue::shell::logredact::redactLog(text, QStringList() << "JohnDoe" << "Example Key");
-        QVERIFY2(!out.contains("JohnDoe"), qPrintable(out));
+                             previousRunSection("=== RUN START a ===\n[app] account ExamplePlayer: identity from key.txt\naccount=ExampleKey\n=== RUN START b ===\n");
+        const QString out = fugue::shell::logredact::redactLog(text, QStringList() << "ExamplePlayer" << "Example Key");
+        QVERIFY2(!out.contains("ExamplePlayer"), qPrintable(out));
         QVERIFY2(!out.contains("ExampleKey"), qPrintable(out));
         QVERIFY2(!out.contains("0123456789abcdef0123456789abcdef"), qPrintable(out));
-        QVERIFY2(!out.contains("identity-jknpj"), qPrintable(out));
+        QVERIFY2(!out.contains("identity-ExampleKey"), qPrintable(out));
         // What explains the failure stays.
         QVERIFY(out.contains("CRASH_NATIVE"));
         QVERIFY(out.contains("libfugue.so"));

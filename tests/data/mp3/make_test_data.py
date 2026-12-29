@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Regenerates the MP3 test fixtures next to this file (tests/audio_mp3_test.cpp). Needs `pip install lameenc` (the
-encoder is only used to make the files; nothing of it ships).
+encoder is only used to make the files; nothing of it ships). The sound is a synthesised 440 Hz sine.
 
-  tone.mp3        1.0 s of 440 Hz at amplitude 0.5, stereo, 44.1 kHz, 128 kbps (MPEG-1 Layer III)
-  tone_mono.mp3   0.5 s of 440 Hz, mono, 22.05 kHz, 64 kbps (MPEG-2)
-  tone_id3.mp3    tone.mp3 behind an ID3v2.3 tag (title/artist) - decoders must skip it
+  tone.mp3        0.5 s, stereo, 44.1 kHz, 128 kbps (MPEG-1 Layer III)
+  tone_mono.mp3   0.5 s, mono, 22.05 kHz, 64 kbps (MPEG-2)
+  tone_id3.mp3    tone.mp3 behind an ID3v2.3 tag, which a decoder must skip
 """
 import math
 import os
@@ -21,12 +21,10 @@ def encode(rate, channels, kbps, seconds):
     enc.set_in_sample_rate(rate)
     enc.set_channels(channels)
     enc.set_quality(2)
-    n = int(rate * seconds)
     pcm = bytearray()
-    for i in range(n):
+    for i in range(int(rate * seconds)):
         v = int(0.5 * 32767 * math.sin(2 * math.pi * 440 * i / rate))
-        for _ in range(channels):
-            pcm += struct.pack('<h', v)
+        pcm += struct.pack('<h', v) * channels
     return bytes(enc.encode(bytes(pcm)) + enc.flush())
 
 
@@ -40,7 +38,7 @@ def id3v2(frames):
     return b'ID3\x03\x00\x00' + syncsafe + body
 
 
-tone = encode(44100, 2, 128, 1.0)
+tone = encode(44100, 2, 128, 0.5)
 files = {
     'tone.mp3': tone,
     'tone_mono.mp3': encode(22050, 1, 64, 0.5),

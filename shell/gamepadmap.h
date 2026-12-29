@@ -1,4 +1,4 @@
-// Pure gamepad mapping logic shared by the Android gamepad backend (app/androidgamepad.cpp) and host tests.
+// Pure gamepad mapping logic shared by the gamepad router (shell/gamepadrouter.h) and host tests.
 // No Qt, no hardware: stick quantization with hysteresis, direction-set diffs and right-stick zoom repeat.
 #pragma once
 #include <cmath>
@@ -38,11 +38,11 @@ inline int quantizeStick(double x, double y, int previous, Thresholds t = {}) {
     return axis(x, Left, Right, previous) | axis(y, Up, Down, previous);
 }
 
-// Total ordering of direction bits for stable iteration/logging.
+// Total ordering of direction bits for stable iteration.
 inline constexpr int kDirectionOrder[4] = {Up, Down, Left, Right};
 
 // The press/release transitions between two direction sets. Releases are not guaranteed separate from presses;
-// callers that route press/release events may want to emit releases first (as AndroidGamepad does).
+// callers that route press/release events may want to emit releases first (as GamepadRouter does).
 inline std::vector<DirectionChange> directionChanges(int before, int after) {
     std::vector<DirectionChange> out;
     for (int bit : kDirectionOrder) {
@@ -54,8 +54,7 @@ inline std::vector<DirectionChange> directionChanges(int before, int after) {
 }
 
 // Right-stick vertical zoom repeater: one notch immediately on deflection past the press threshold, then one every
-// `intervalMs` while held, with release hysteresis. Stick up (negative y) is +1 (wheel-up/zoom-in, matching pinch
-// spread's positive wheel delta); stick down is -1.
+// `intervalMs` while held, with release hysteresis. Stick up (negative y) is +1 (wheel-up/zoom-in); stick down is -1.
 struct ZoomRepeat {
     Thresholds thresholds;
     int64_t intervalMs = 250;

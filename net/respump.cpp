@@ -26,18 +26,22 @@ constexpr size_t kBatch = 32;                      // most ordinals per Resource
 constexpr size_t kFirstBatch = 8;                  // before any bundle has been measured
 constexpr double kTargetBatchBytes = 1024 * 1024;  // what one background bundle should carry
 constexpr size_t kMaxUnansweredDeclarations =
-    1;  // DD's ResourceDeclare queue is serial; don't overlap background and demand declarations
+    1;  // DD appears to take one unanswered ResourceDeclare at a time: an overlapping one may be ignored
 constexpr uint64_t kDeclExpiryMs = 30000;  // declaration expiry; frees the window slot only
 // An expired batch stays in order (a late answer still matches it). Past the expiry plus this backoff it is abandoned and
-// its unstored ids are declared again, a bounded number of times, so a lost declaration is not missing forever and a
-// quiet session does not retry forever (doubles per attempt, capped).
+// its unstored ids are declared again, so a lost declaration is not missing forever. The delay doubles per attempt: 3
+// retries follow the first declaration, at the expiry plus 10, 20 and 40 s, and the id is given up once the last one
+// has waited the expiry plus 80 s. Expiry and backoff count from the last Resource frame, since DD answers a batch only
+// after the bundle ahead of it; kDeclCeilingMs ends the wait however long frames keep arriving.
 constexpr uint64_t kDeclRetryBaseMs = 10000;
-constexpr uint64_t kDeclRetryMaxMs = 80000;  // the 4 attempts' delays are 10, 20, 40 and 80 s
+constexpr uint64_t kDeclRetryMaxMs = 80000;
+constexpr uint64_t kDeclCeilingMs = 300000;  // an unanswered batch is abandoned this long after it was sent
 constexpr int kMaxDeclareAttempts = 4;
-// A transfer whose server stalls mid-stream (the offer arrived, the connection stays up, no data frame for this long) is
-// dropped and its batch settled as failed, so its ids are re-declared instead of waiting forever.
+// A transfer that answers a declaration and then gets no data frame for this long is dropped and its batch settled as
+// failed, so its ids are declared again instead of waiting forever. Pushes nobody declared are left alone.
 constexpr uint64_t kXferIdleMs = 15000;
-constexpr size_t kMaxUnsettled = 64;       // unsettled batches kept for matching; the oldest beyond it is given up
+constexpr uint32_t kRecordIdKey = 0x45dd0ba6;  // enciphers the id of a bundle's ciphered record
+constexpr size_t kMaxUnsettled = 64;           // unsettled batches kept for matching; the oldest beyond it is given up
 
 std::string cstr(ByteSpan b, size_t& p) {
     std::string s;
@@ -82,9 +86,11 @@ void ResourcePump::onResList(ByteSpan body) {
             }
             st_.cacheNameless++;
         }
+        if (auto g = declared_.find(id); g != declared_.end() && g->second.gaveUp)
+            declared_.erase(g);             // a new list tries again
         if (declared_.count(id)) continue;  // a repeated tail or a duplicate id: already queued or in flight
         const uint64_t gen = ++declGen_;
-        declared_.emplace(id, DeclState{ord, 0, true, false, gen});
+        declared_.emplace(id, DeclState{0, true, false, gen});
         declQ_.push_back({ord, id, false, gen});
     }
     pump();
@@ -102,27 +108,6 @@ size_t ResourcePump::inFlight() const {
     for (const Batch& b : out_)
         if (!b.answered && !b.expired) n += b.decls.size();
     return n;
-}
-
-ResourceWireState ResourcePump::wireState() const {
-    const uint64_t now = nowMs();
-    ResourceWireState state;
-    state.xfersOpen = xfers_.size();
-    state.hasLastData = hasLastData_;
-    if (hasLastData_) state.lastDataAgeMs = now >= lastDataMs_ ? now - lastDataMs_ : 0;
-    for (const Batch& b : out_) {
-        if (!b.answered) {
-            if (!state.hasUnanswered) {
-                state.hasUnanswered = true;
-                state.oldestUnansweredAgeMs = now >= b.sentMs ? now - b.sentMs : 0;
-            }
-            if (!b.expired && !state.outstandingBatchSize) {
-                state.outstandingBatchSize = b.decls.size();
-                state.outstandingBatchUrgent = b.urgent;
-            }
-        }
-    }
-    return state;
 }
 
 size_t ResourcePump::nextBackgroundBatch() const {
@@ -146,9 +131,7 @@ void ResourcePump::pump() {
     for (;;) {
         if (declQ_.empty()) return;
         bool urgent = declQ_.front().urgent;
-        // DD accepts one unanswered ResourceDeclare at a time. Separate urgency windows let demand
-        // declarations overlap a background declaration; servers that replace/ignore the older request
-        // then strand its ids (and can fill the urgent window with requests that never get offers).
+        // Overlapping declarations may strand the older one's ids (DD appears to answer one at a time).
         if (openBatches(false) + openBatches(true) >= kMaxUnansweredDeclarations) return;
         const size_t n = urgent ? kBatch : nextBackgroundBatch();
         Batch b;
@@ -158,7 +141,7 @@ void ResourcePump::pump() {
             Decl d = declQ_.front();
             declQ_.pop_front();
             auto it = declared_.find(d.id);
-            if (it == declared_.end() || it->second.gen != d.gen) continue;  // stored since, or re-declared: stale
+            if (it == declared_.end() || it->second.gen != d.gen) continue;  // stored since, or declared again: stale
             b.decls.push_back(d);
             putLe32(body, d.ordinal);
         }
@@ -198,25 +181,14 @@ void ResourcePump::prioritize(const std::vector<uint32_t>& ids) {
     pump();
 }
 
-const char* ResourcePump::stateOf(uint32_t id) const {
-    const auto it = declared_.find(id);
-    if (it == declared_.end()) return stored_.count(id) ? "stored" : "not-declared";
-    if (it->second.gaveUp) return "gave-up";
-    for (const Batch& b : out_)
-        for (const Decl& d : b.decls)
-            if (d.id == id) return b.answered ? "answer-streaming" : b.expired ? "in-flight-expired" : "in-flight";
-    for (const Decl& d : declQ_)
-        if (d.id == id) return d.urgent ? "queued-urgent" : "queued";
-    return "declared";
-}
-
 uint64_t ResourcePump::retryDelayMs(int attempts) const {
     uint64_t d = kDeclRetryBaseMs;
     for (int i = 1; i < attempts && d < kDeclRetryMaxMs; ++i) d *= 2;
     return std::min(d, kDeclRetryMaxMs);
 }
 
-void ResourcePump::requeueUnstored(const std::vector<Decl>& decls, bool front) {
+void ResourcePump::requeueUnstored(const std::vector<Decl>& decls) {
+    if (!rs_->ok()) return;  // nothing can be stored: declaring again only downloads it again
     std::vector<Decl> again;
     for (const Decl& d : decls) {
         auto it = declared_.find(d.id);
@@ -226,39 +198,29 @@ void ResourcePump::requeueUnstored(const std::vector<Decl>& decls, bool front) {
         if (s.gaveUp || s.queued) continue;
         if (s.attempts >= kMaxDeclareAttempts) {
             s.gaveUp = true;
-            st_.declGaveUp++;
-            log_("resource " + hexEncode(ByteSpan(reinterpret_cast<const uint8_t*>(&d.id), 4)) + ": declared " +
-                 std::to_string(s.attempts) + " times without arriving; giving up for this session");
             continue;
         }
         s.queued = true;
-        st_.declRetried++;
-        again.push_back({d.ordinal, d.id, front ? d.urgent : false, d.gen});
+        again.push_back(d);
     }
-    if (again.empty()) return;
-    if (front)
-        requeueFront(again);
-    else
-        declQ_.insert(declQ_.end(), again.begin(), again.end());
+    requeueFront(again);
 }
 
 void ResourcePump::tick() {
     uint64_t now = nowMs();
+    // DD answers a batch only after the bundle ahead of it has streamed, so an unanswered batch waits from the last frame.
+    auto waitingSince = [this](const Batch& b) { return std::max(b.sentMs, lastWireMs_); };
     for (Batch& b : out_)
-        if (!b.answered && !b.expired && b.sentMs + kDeclExpiryMs < now) {
+        if (!b.answered && !b.expired && waitingSince(b) + kDeclExpiryMs < now) {
             b.expired = true;
             st_.declExpired += b.decls.size();
-            st_.declExpiredTotal += b.decls.size();
         }
-    // A transfer that stalled mid-stream (the offer arrived, then no data frame for kXferIdleMs) is dropped and its batch
-    // settled as failed, so its unstored ids go through the same bounded retry as any other lost answer.
+    // A transfer that stalled mid-stream is dropped and its batch settled as failed, so its unstored ids go through the
+    // same bounded retry as any other lost answer.
     for (auto it = xfers_.begin(); it != xfers_.end();) {
-        if (it->second.lastMs + kXferIdleMs < now) {
-            const std::string name = it->second.of.name;
+        if (it->second.of.guess && it->second.lastMs + kXferIdleMs < now) {
             Offer of = std::move(it->second.of);
             it = xfers_.erase(it);
-            st_.xferTimeouts++;
-            log_("resource: transfer " + name + " stalled with no data; dropped");
             settle(of, 0, 0);
             continue;
         }
@@ -272,11 +234,13 @@ void ResourcePump::tick() {
         for (const Decl& d : b.decls)
             if (auto it = declared_.find(d.id); it != declared_.end())
                 attempts = std::max(attempts, it->second.attempts);
-        if (!b.answered && b.sentMs + kDeclExpiryMs + retryDelayMs(attempts) < now) {
+        const uint64_t abandonAt =
+            std::min(waitingSince(b) + kDeclExpiryMs + retryDelayMs(attempts), b.sentMs + kDeclCeilingMs);
+        if (!b.answered && abandonAt < now) {
             if (b.expired) st_.declExpired -= b.decls.size();
             std::vector<Decl> decls = b.decls;
             out_.erase(out_.begin() + long(i));
-            requeueUnstored(decls, true);
+            requeueUnstored(decls);
             continue;
         }
         ++i;
@@ -290,7 +254,7 @@ void ResourcePump::tick() {
         }
         std::vector<Decl> decls = b.decls;
         out_.pop_front();
-        requeueUnstored(decls, true);
+        requeueUnstored(decls);
     }
     pump();
 }
@@ -302,6 +266,7 @@ void ResourcePump::onFrame(ByteSpan p) {
         return;
     }
     uint32_t rid = le32(&p[0]), pkt = le32(&p[8]), total = le32(&p[12]);
+    lastWireMs_ = nowMs();
     if (pkt == 0) {
         // OFFER: ... | 01 | size u32 @17 | kind u8 @21 | name\0 @22 | params\0
         if (p.size() < 23) {
@@ -333,11 +298,12 @@ void ResourcePump::onFrame(ByteSpan p) {
                 of.cands.push_back(std::move(c));
             }
         }
-        Xfer x;
+        // Offered again while it is arriving: keep the packets that are here, as the server may not send them twice.
+        Xfer& x = xfers_[rid];
+        if (x.total != total) x = Xfer{};
         x.of = std::move(of);
         x.total = total;
-        x.lastMs = nowMs();
-        xfers_[rid] = std::move(x);
+        x.lastMs = lastWireMs_;
         // Answer immediately: pull packet 1. 13 bytes: rid | ffffffff | 00 | next u32.
         Bytes req;
         putLe32(req, rid);
@@ -352,9 +318,6 @@ void ResourcePump::onFrame(ByteSpan p) {
         return;
     }
     st_.dataFrames++;
-    const uint64_t dataMs = nowMs();
-    lastDataMs_ = dataMs;
-    hasLastData_ = true;
     uint32_t offset = le32(&p[16]);
     auto it = xfers_.find(rid);
     if (it == xfers_.end()) {  // data with no offer on this end (raced): make a shell, total from the header
@@ -362,7 +325,7 @@ void ResourcePump::onFrame(ByteSpan p) {
         it->second.total = total;
     }
     Xfer& x = it->second;
-    x.lastMs = dataMs;
+    x.lastMs = lastWireMs_;
     bool bad = false;
     if (total > 0 && pkt >= total)
         bad = true;
@@ -450,7 +413,7 @@ bool ResourcePump::storeFile(uint32_t id, ByteSpan data, const std::string& name
 
 void ResourcePump::declare(uint32_t ordinal, uint32_t id) {
     const uint64_t gen = ++declGen_;
-    auto res = declared_.emplace(id, DeclState{ordinal, 0, true, false, gen});
+    auto res = declared_.emplace(id, DeclState{0, true, false, gen});
     if (!res.second) return;  // already queued, in flight or given up: never a second copy
     declQ_.push_back({ordinal, id, false, gen});
 }
@@ -461,17 +424,14 @@ bool ResourcePump::readStored(uint32_t id, Bytes& data) {
         auto it = stored_.find(id);
         if (it != stored_.end() && it->second.empty())
             it->second = nm;  // a cache hit's name fills a blank, never overwrites the world's
-        // Here after all: a later eviction must be able to declare it again. Any queued or in-flight copy of the old
-        // declaration is stale (its gen no longer matches) and is skipped by pump() and requeueUnstored().
-        declared_.erase(id);
+        // Here after all: a later eviction must be able to declare it again, and a queued copy is skipped as stale. A
+        // nameless entry stays declared, because only the offer can teach its name.
+        if (auto d = declared_.find(id); d != declared_.end() && (!nm.empty() || d->second.gaveUp)) declared_.erase(d);
         return true;
     }
-    // Declared and on its way (or given up): not here yet. Say no and let the caller ask again later; declaring it again
-    // would send it again for every ask.
-    if (declared_.count(id)) {
-        st_.waitingReads++;
-        return false;
-    }
+    // Declared (or given up) and not here yet: the map asks every frame, and declaring again each time makes DD send the
+    // file again.
+    if (declared_.count(id)) return false;
     // Vanished or failed verification (now deleted): declare it again so the wire path fetches it.
     stored_.erase(id);
     st_.cacheRedeclared++;
@@ -529,16 +489,16 @@ bool ResourcePump::storeBundle(ByteSpan gz, const Offer& of, std::map<uint64_t, 
             out = std::move(dec);
             return true;
         };
-        bool ok = false;
-        if (accept(file)) {
+        // A ciphered record's key is its own ResourceList id, which its header holds under a fixed key.
+        bool ok = (r[0] & 0x80) && tryKey(le32(decodeResource(r.subspan(1, 4), kRecordIdKey).data()));
+        if (!ok && accept(file)) {
             out.assign(file.begin(), file.end());
             ok = true;
         }
         if (!ok) ok = tryKey(recId);
-        // A ciphered record's key is its own ResourceList id, which the record header does not carry. A batch's bundle
-        // holds one record per declared id, so every id of the batch is a candidate, the record's own position first,
-        // then the other unsettled batches in case the positional guess was wrong. Each candidate still has to hash to
-        // a listed id, so a wrong key can never store a wrong file.
+        // Should that fail, every id of the batch is a candidate, the record's own position first, then the other
+        // unsettled batches in case the positional guess was wrong. Each candidate still has to hash to a listed id, so
+        // a wrong key can never store a wrong file.
         for (size_t step = 0; !ok && step < of.cands.size(); step++) {
             size_t c = step == 0 ? primary : (step <= primary ? step - 1 : step);
             const auto& ids = of.cands[c].ids;
@@ -582,7 +542,7 @@ void ResourcePump::settle(const Offer& of, uint64_t matched, size_t payloadBytes
             }
             std::vector<Decl> decls = it->decls;
             it = out_.erase(it);
-            requeueUnstored(decls, true);  // records that did not verify (or a dropped/unverified transfer) go again
+            requeueUnstored(decls);  // records that did not verify (or a dropped/unverified transfer) go again
             continue;
         }
         if (matched && it->seq == of.guess)
@@ -592,7 +552,7 @@ void ResourcePump::settle(const Offer& of, uint64_t matched, size_t payloadBytes
             st_.declSkipped += it->decls.size();
             std::vector<Decl> decls = it->decls;
             it = out_.erase(it);
-            requeueUnstored(decls, true);
+            requeueUnstored(decls);
             continue;
         }
         ++it;

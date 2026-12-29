@@ -1,6 +1,5 @@
 // Pure gamepad mapping logic (shell/gamepadmap.h): stick quantization/deadzone/hysteresis, direction diffs and
-// right-stick zoom repeat. Hardware events (QGamepad/Android InputDevice) are exercised on device; these tests pin
-// the deterministic mapping.
+// right-stick zoom repeat. The router and the device backends are tested in gamepadrouter_test and sdlgamepad_test.
 #include <QtTest>
 #include "tests/testmain.h"
 #include "shell/gamepadmap.h"
@@ -68,22 +67,22 @@ private slots:
     void zoomRepeatThrottlesAndHysteresis() {
         ZoomRepeat z;
         QCOMPARE(z.update(0.0, 0), 0);
-        QCOMPARE(z.update(-0.46, 0), 1);      // stick up: one notch immediately (zoom in)
-        QCOMPARE(z.update(-0.46, 100), 0);    // inside 250 ms throttle
+        QCOMPARE(z.update(-0.46, 0), 1);    // stick up: one notch immediately (zoom in)
+        QCOMPARE(z.update(-0.46, 100), 0);  // inside 250 ms throttle
         QCOMPARE(z.update(-0.46, 249), 0);
-        QCOMPARE(z.update(-0.46, 250), 1);    // next notch at 250 ms
+        QCOMPARE(z.update(-0.46, 250), 1);  // next notch at 250 ms
         QCOMPARE(z.update(-0.46, 499), 0);
         QCOMPARE(z.update(-0.46, 500), 1);
-        QCOMPARE(z.update(-0.32, 600), 0);    // hysteresis: held between release and press, no new notch yet
-        QCOMPARE(z.update(-0.32, 750), 1);    // still held, next interval elapsed
-        QCOMPARE(z.update(-0.20, 800), 0);    // below release: detached
-        QCOMPARE(z.update(-0.32, 900), 0);    // must pass the press threshold again
-        QCOMPARE(z.update(0.46, 1000), -1);   // stick down: zoom out immediately
+        QCOMPARE(z.update(-0.32, 600), 0);   // hysteresis: held between release and press, no new notch yet
+        QCOMPARE(z.update(-0.32, 750), 1);   // still held, next interval elapsed
+        QCOMPARE(z.update(-0.20, 800), 0);   // below release: detached
+        QCOMPARE(z.update(-0.32, 900), 0);   // must pass the press threshold again
+        QCOMPARE(z.update(0.46, 1000), -1);  // stick down: zoom out immediately
         QCOMPARE(z.update(0.46, 1100), 0);
         QCOMPARE(z.update(0.46, 1250), -1);
         QCOMPARE(z.update(0.0, 1300), 0);
         z.reset();
-        QCOMPARE(z.update(-0.50, 1400), 1);   // reset clears held direction, so immediate notch again
+        QCOMPARE(z.update(-0.50, 1400), 1);  // reset clears held direction, so immediate notch again
     }
 };
 

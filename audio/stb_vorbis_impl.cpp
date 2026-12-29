@@ -12,6 +12,8 @@
 #pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
 #pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
 #endif
+// A frame puts up to 64 KB per channel on the stack, and a macOS thread has 512 KB.
+#define STB_VORBIS_MAX_CHANNELS 6
 #define STB_VORBIS_NO_STDIO
 #ifndef __ANDROID__
 #define STB_VORBIS_NO_PUSHDATA_API

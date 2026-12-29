@@ -9,56 +9,21 @@ issue.
 
 ### stb_vorbis
 
-* Files: `audio/third_party/stb_vorbis.c` (unmodified), `audio/stb_vorbis_impl.cpp` (the one translation unit that
+* Files: `audio/third_party/stb_vorbis.c` (setup hardened against damaged files, marked "Fugue:"), `audio/stb_vorbis_impl.cpp` (the one translation unit that
   compiles it).
 * What: Ogg Vorbis decoder, v1.22 (Sean Barrett) (http://nothings.org/stb_vorbis/).
 * Author: Sean Barrett. Licence: dual-licensed, your choice of MIT or public domain (Unlicense). The full text of both is at the end of
   `stb_vorbis.c`. Copyright (c) 2017 Sean Barrett.
 
-### TinySoundFont (MIT) and TinyMidiLoader (zlib, altered)
+### dr_mp3
 
-* TinySoundFont: `audio/third_party/tsf.h` (unmodified apart from line endings), licence in `audio/third_party/TinySoundFont-LICENSE`.
-  A SoundFont2/SF3 synthesizer (https://github.com/schellingb/TinySoundFont, master as of 2026-12). Author: Bernhard Schelling
-  (based on SFZero by Steve Folta). Licence: **MIT**. Copyright (C) 2017-2025 Bernhard Schelling; SFZero Copyright (C) 2012
-  Steve Folta.
-* TinyMidiLoader: `audio/third_party/tml.h`, licence in `audio/third_party/TinyMidiLoader-LICENSE`. A Standard MIDI File
-  parser, v0.7, same repository. Author: Bernhard Schelling. Licence: **zlib** (not MIT). Copyright (C) 2017, 2018, 2020
-  Bernhard Schelling. **This is an ALTERED version** (zlib clause 2): the file header says so and each change is marked
-  `FUGUE PATCH`: (1) a track's 4-byte length is no longer used to allocate memory up front - upstream malloc'ed up to
-  2 GB before checking it against the input and passed an unchecked NULL to memcpy; the track is now read in 64 KiB steps
-  and an allocation failure ends the load; (2) the header check `num_tracks <= 0 && division <= 0` is `||` (a division
-  of 0 divided by zero later); (3) the tracks array allocation is checked; (4) a failed message-array realloc keeps the old
-  array instead of storing NULL; (5) the message array always doubles (upstream added 1024 entries per realloc past 8192, which copied
-  the array again and again: O(n^2) on a large file); (6) the sysex and meta-event length skips are checked against the bytes that
-  remain before the read pointer moves (upstream moved first: a length of -1 stepped the pointer back, a huge one formed a pointer
-  past the buffer). The unmodified original is at the URL above.
-* Both are compiled in `audio/midi.cpp` (MIDI playback, `FUGUE_MIDI`, on by default on every platform). Both licence texts ship with
-  the soundfont: inside the Android app (`assets/midi/TinySoundFont-LICENSE.txt`, `assets/midi/TinyMidiLoader-LICENSE.txt`) and in
-  the desktop packages (Windows `bin/midi/`, Linux `share/fugue/midi/`, macOS `Fugue.app/Contents/Resources/midi/`).
-### FluidR3 Mono GM soundfont (a subset), shipped with the Android app and the desktop packages
+* Files: `audio/third_party/dr_mp3.h` (unmodified, v0.7.5 as of `mackron/dr_libs` commit `7f032b9`, 2026-11-18; no
+  tagged release is newer), compiled in `audio/dr_mp3_impl.cpp`; its licence text is also kept in `packaging/android/assets/media/dr_mp3-LICENSE.txt`.
+* What: MP3 decoder (David Reid), based on minimp3 by lieff and others (https://github.com/lieff/minimp3, CC0).
+* Licence: dual-licensed, your choice of public domain (Unlicense) or MIT No Attribution. The full text of both is at
+  the end of `dr_mp3.h`; Copyright 2023 David Reid.
 
-* Files: `packaging/android/assets/midi/fugue-gm.sf3` (inside the Android app, and in the desktop packages next to the executable: see above), licence and copyright text in
-  `packaging/android/assets/midi/FluidR3Mono_License.md` (shipped with it), the tool that made it in `packaging/android/midi/subset_soundfont.py`.
-* What: 22 presets of the General MIDI soundfont FluidR3 Mono (SF3), cut from the 14.6 MB original so the synth, which
-  decodes every sample to float at load, fits in a phone's memory: GM programs 9, 13, 14, 21, 22, 32, 40, 45, 46, 48,
-  49, 52, 57, 60, 65, 72, 74, 79, 98, 115 and 116 plus the standard drum kit. Nothing else was changed (samples, loops,
-  envelopes and the soundfont's own INFO/copyright text are kept). A MIDI program outside that list is not guaranteed to
-  sound as itself.
-* Source: https://github.com/musescore/MuseScore/blob/v2.3.2/share/sound/FluidR3Mono_GM.sf3 (14,563,174 bytes, SHA-256
-  `CFCD66D89E8386823400ECA64934B14FBEA7BF48BA1F00D21189AF1262794EC2`); licence text:
-  https://github.com/musescore/MuseScore/blob/v2.3.2/share/sound/FluidR3Mono_License.md. Subset: 3,299,532 bytes, SHA-256
-  `420F67267776D8BDDE94CA16EB51F69843F67794B1611528CAB6F37F6BD75650`.
-* Authors: Frank Wen (FluidR3 GM, Copyright (c) 2000-2002, 2008), Michael Cowgill (mono version, 2014-16), Ethan Winer
-  (Temple Blocks, 2002), Michael Schorsch (Drumline Percussion, 2016). Licence: MIT. The acknowledgements and copyright
-  notices must stay with any derivative work; they are in the licence file shipped next to the soundfont.
-### dr_mp3 (MP3 decoder, built on minimp3)
 
-* Files: `audio/third_party/dr_mp3.h` (unmodified apart from line endings), licence text in `audio/third_party/dr_mp3-LICENSE`;
-  compiled in `audio/mp3.cpp` (`FUGUE_MP3`, on by default on every platform).
-* What: a single-header MP3 decoder, v0.7.5 (https://github.com/mackron/dr_libs), whose decoding core is minimp3
-  (https://github.com/lieff/minimp3). Author: David Reid; minimp3: lieff and contributors.
-* Licence: dr_mp3 is your choice of **public domain (Unlicense)** or **MIT No Attribution**; minimp3 is **CC0**. No notice
-  is required; the text is kept anyway (`assets/media/dr_mp3-LICENSE.txt` in the Android app).
 ### Bitmap-font advance widths, derived from Wine's fonts
 
 * Owner: the Wine project. Licence: LGPL-2.1-or-later.
@@ -170,6 +135,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   * **macOS** (CI): Homebrew's libopenmpt dylib, bundled by `macdeployqt` with its dependencies (Homebrew builds it against mpg123,
     libvorbis and libogg): dynamically linked LGPL-2.1 (mpg123) as for the AppImage; the bundle does not currently carry those texts.
   The MP3 decoder (dr_mp3) and the MIDI synth are compiled into every desktop build and need no separate library.
+* SDL3 (optional, `FUGUE_GAMEPAD`), Sam Lantinga and the SDL contributors: zlib licence. Only its gamepad subsystem is
+  used. Linked when found; a vcpkg build of it also carries bundled MIT, Apache-2.0 and BSD-3-Clause components.
+
 
 ## Other files worth knowing about
 

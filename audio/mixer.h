@@ -10,8 +10,8 @@
 //     attenuates outside it. Azimuth x/hypot(x,z) is added to pan. Balance is linear.
 //   - Tracker modules play as a Stream (clip.h), not samples. Repeat 1 and 2 both loop by the song's order list, so
 //     ping-pong and negative frequency play forwards.
-//   - A stream of a sampled file (long Ogg/MP3) has its file's own rate (Clip::streamRate), so frequency means what it does for PCM. A stream
-//     only goes forward: reverse plays forward and ping-pong loops (a file is only streamed when it is long: a song, long ambience).
+//   - A stream of a sampled file (a long Ogg or MP3) has its file's own rate (Clip::streamRate), so frequency means what it does
+//     for PCM. It only goes forward: reverse plays forward and ping-pong loops.
 //   - Not implemented: sound.atom tracking, environment/echo, the STREAM status bit, offset/pitch, on-end callbacks.
 #pragma once
 #include <cstdint>
@@ -43,10 +43,6 @@ struct Cmd {
     double x = 0, y = 0, z = 0, falloff = 0;
     bool spatial = false;  // the wire carried a 3D block
     std::string name;      // reporting only
-    // A stream the caller opened already (Player does it on the decoder thread): Mixer::start then does not open one under the
-    // mixer lock, where the output thread would wait for it. `streamOpened` with a null `stream` = it was tried and failed.
-    std::shared_ptr<Stream> stream;
-    bool streamOpened = false;
 };
 
 double attenuate(double dist, double falloff);
@@ -63,7 +59,6 @@ public:
     void render(float* out, size_t frames);  // thread-safe; overwrites `out` (2*frames floats), clipped to [-1,1]
     void stopAll();
     size_t active() const;
-    size_t heldBytes() const;  // decoded samples + stream sources held by the voices, each clip once
     std::vector<int> channels() const;  // live channel ids, sorted
     struct Stats {
         int started = 0, stopped = 0, stolen = 0, dropped = 0;

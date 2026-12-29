@@ -20,7 +20,9 @@ finish-args:
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
-  - --device=dri
+  # Gamepads: --device=input, in the form that a Flatpak older than 1.15.6 can build and run too. It leaves gamepads out;
+  # there `flatpak override --user --device=all io.github.toomykins.Fugue` allows them.
+  - --metadata=Context=devices=dri;input;
   # audio/sink.cpp spawns pw-play, then paplay (both in the runtime): the PipeWire socket for the first, the PulseAudio
   # one for the fallback.
   - --socket=pulseaudio
@@ -74,6 +76,7 @@ modules:
       - -DFUGUE_RELEASE=ON
       # a release must play tracker modules: fail the build rather than ship one that refuses them
       - -DFUGUE_OPENMPT=ON
+      - -DFUGUE_GAMEPAD=ON
     sources:
       - type: dir
         path: ../..

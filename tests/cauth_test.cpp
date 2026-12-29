@@ -6,6 +6,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include "tests/testmain.h"
+#include <ctime>
 #include <thread>
 #include <vector>
 #include "net/cauth.h"
@@ -112,6 +113,15 @@ std::string slurp(const std::string& p) {
 class CauthTest : public QObject {
     Q_OBJECT
 private slots:
+    void initTestCase() {
+        qputenv("TZ", "XXX-5:45");  // UTC+5.75
+#ifdef _WIN32
+        _tzset();
+#else
+        tzset();
+#endif
+    }
+
     void entryNameIsCkeyAtHostPort() {
         QCOMPARE(cauthEntryName("Guest", "127.0.0.1", 52516),
                  std::string("guest@127.0.0.1:52516"));  // the stock DreamSeeker line name
@@ -211,6 +221,7 @@ private slots:
         QCOMPARE(int(s.handshakes.size()), 1);
         const Bytes& b = s.handshakes[0];
         QCOMPARE(b.size(), size_t(22));
+        const uint32_t zone = le32(&b[18]);
         Handshake h;
         h.proto = le32(&b[0]);
         h.field2 = le32(&b[4]);
@@ -224,8 +235,8 @@ private slots:
         QCOMPARE(h.field2, 276u);
         QCOMPARE(h.extra1 >> 16, 0x0694u);
         QVERIFY((h.extra1 & 0xffff) != 0);
-        QCOMPARE(h.extra2, 0u);
-        QCOMPARE(int(h.tail), 0x4000);
+        QCOMPARE(h.extra2 & 0xffff, 0u);
+        QCOMPARE(zone, 0x40b80000u);  // 5.75
     }
 
     // The 0x001c request: a key minted on this connection comes back with its certStr.

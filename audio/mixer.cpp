@@ -1,5 +1,4 @@
 #include "audio/mixer.h"
-#include <set>
 #include <algorithm>
 #include <cmath>
 
@@ -20,8 +19,8 @@ double azimuth(double x, double, double z) {
 
 double freqStep(const Clip* c, double freq, int outRate) {
     if (!c || outRate <= 0) return 0;
-    double native = c->rate > 0       ? c->rate
-                    : c->streamRate > 0 ? c->streamRate  // a stream of an Ogg/MP3 file: its own rate
+    double native = c->rate > 0         ? c->rate
+                    : c->streamRate > 0 ? c->streamRate  // a stream of an Ogg or MP3 file: its own rate
                     : c->streamed()     ? outRate        // a module or MIDI renders at whatever rate it is asked
                                         : 0;
     if (native <= 0) return 0;
@@ -62,14 +61,10 @@ void Mixer::start(Voice& v, const Cmd& c) {
     v.cmd = c;
     v.seq = ++seq_;
     v.step = freqStep(c.clip.get(), c.frequency, rate_);
-    // A reversed voice starts at the end of what it will play: a looping clip with a cut loop point (MIDI) ends there, not at the tail.
-    const Clip& clip = *c.clip;
-    const bool cutLoop = c.repeat == kRepeatLoop && clip.loopFrames > 0 && clip.loopFrames < clip.frames();
-    v.pos = v.step < 0 && !clip.streamed() ? double(cutLoop ? clip.loopFrames : clip.frames()) - 1 : 0;
+    v.pos = v.step < 0 && !c.clip->streamed() ? double(c.clip->frames()) - 1 : 0;
     v.back = v.done = false;
     v.stream.reset();
-    if (c.clip->streamed())  // null if it will not load: done at once
-        v.stream = c.streamOpened ? c.stream : std::shared_ptr<Stream>(c.clip->open(c.repeat != kRepeatNone));
+    if (c.clip->streamed()) v.stream = c.clip->open(c.repeat != kRepeatNone);  // null if it will not load: done at once
     v.paused = c.status & kStatusPaused;
     v.muted = c.status & kStatusMute;
     spatialGains(c, v.gainL, v.gainR);
@@ -149,22 +144,6 @@ bool Mixer::evictFor(const Cmd& c) {
     return true;
 }
 
-// What the clips of the voices (playing and queued) hold: decoded samples and stream sources, each clip once. These are held by the voices,
-// outside the clip cache's budget, so Player watches this against a soft limit.
-size_t Mixer::heldBytes() const {
-    std::lock_guard<std::mutex> g(mu_);
-    std::set<const Clip*> seen;
-    size_t n = 0;
-    auto add = [&](const std::shared_ptr<const Clip>& c) {
-        if (c && seen.insert(c.get()).second) n += c->samples.size() * sizeof(float) + c->sourceBytes;
-    };
-    for (const auto& kv : chans_) {
-        add(kv.second.cmd.clip);
-        for (const Cmd& q : kv.second.queue) add(q.clip);
-    }
-    return n;
-}
-
 void Mixer::stopAll() {
     std::lock_guard<std::mutex> g(mu_);
     st_.stopped += int(chans_.size());
@@ -210,16 +189,16 @@ void Mixer::render(float* out, size_t frames) {
     for (size_t i = 0; i < frames * 2; i++) out[i] = std::clamp(out[i], -1.f, 1.f);
 }
 
-// A module voice: rendered at rate_/|step| and taken frame for frame, so sound.frequency moves pitch and tempo together
+// A stream voice: rendered at rate_/|step| and taken frame for frame, so sound.frequency moves pitch and tempo together
 // as it does for a sample. libopenmpt accepts 8-192 kHz; a step outside that is clamped (at 44.1 kHz: x0.23..x5.5).
 void Mixer::renderStream(Voice& v, float* out, size_t frames) {
-    double st = std::fabs(v.step);  // a stream only goes forward: reverse plays forward, ping-pong loops (see Clip::streamed)
+    double st = std::fabs(v.step);
     if (!v.stream || st == 0) {
         v.done = true;
         return;
     }
-    // A module or MIDI stream has no rate of its own: st is the pitch factor. A stream of a sampled file has: st is then file frames
-    // per output frame, so the pitch factor is st * rate_ / streamRate (1 at the default frequency).
+    // A module or MIDI stream has no rate of its own, so st is the pitch factor. A stream of a sampled file has: st is then file
+    // frames per output frame, and the pitch factor is st * rate_ / streamRate (1 at the default frequency).
     const int own = v.cmd.clip->streamRate;
     const double pitch = own > 0 ? st * double(rate_) / double(own) : st;
     int sr = int(std::clamp(std::lround(rate_ / pitch), 8000L, 192000L));
@@ -246,13 +225,11 @@ void Mixer::renderVoice(Voice& v, float* out, size_t frames) {
     }
     double gl = v.muted ? 0 : v.gainL, gr = v.muted ? 0 : v.gainR;
     const double dn = double(n);
-    const double loopEnd = c.loopFrames > 0 && c.loopFrames < n ? double(c.loopFrames) : dn;  // where a loop wraps
-    const bool looping = v.cmd.repeat == kRepeatLoop;
     for (size_t i = 0; i < frames; i++) {
         double step = v.back ? -v.step : v.step;
-        if (v.pos < 0 || v.pos >= dn || (looping && v.pos >= loopEnd)) {
-            if (looping) {
-                v.pos += v.pos >= loopEnd ? -loopEnd : loopEnd;
+        if (v.pos < 0 || v.pos >= dn) {
+            if (v.cmd.repeat == kRepeatLoop) {
+                v.pos += v.pos >= dn ? -dn : dn;
             } else if (v.cmd.repeat == kRepeatPingPong) {
                 v.back = !v.back;
                 v.pos = v.pos < 0 ? -v.pos : 2 * (dn - 1) - v.pos;
@@ -268,7 +245,6 @@ void Mixer::renderVoice(Voice& v, float* out, size_t frames) {
         }
         // Linear interpolation.
         size_t a = std::min(size_t(std::max(0.0, v.pos)), n - 1), b = std::min(a + 1, n - 1);
-        if (looping && double(a + 1) >= loopEnd) b = 0;  // the frame after the last of a loop is its first, not the tail's
         double f = v.pos - double(a);
         double l, r;
         if (c.channels == 1) {

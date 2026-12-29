@@ -23,7 +23,6 @@
 #include <filesystem>
 #include "app/choicefetches.h"
 #include "app/defaultskin.h"
-#include "audio/midi.h"
 #include "audio/player.h"
 #include <QCoreApplication>
 #include "audio/note.h"
@@ -474,11 +473,6 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     };
     // S2C::Sound bypasses the model: the feed resolves its ordinal against the ResourceList as it stands after
     // this frame's ingest, and reads the bytes from the resource store.
-#ifndef Q_OS_ANDROID
-    // Desktop: the MIDI soundfont ships next to the executable (Android installs its own provider at startup). Nothing is read
-    // until the first MIDI sound plays.
-    audio::installDesktopMidiSoundfont(QCoreApplication::applicationDirPath().toStdString());
-#endif
     audio::Player player(audioSpec_);
     audio::SoundFeed sounds(player, audio::SoundFeed::Env{
                                         [&](uint32_t ord, uint32_t& id) {
@@ -1516,25 +1510,12 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                     d.resUnverified = s.resources().stats().unverified;
                     {
                         const auto& rs = s.resources().stats();
-                        const auto wire = s.resources().wireState();
                         d.resDeclared = rs.declared;
                         d.resExpired = rs.declExpired;
-                        d.resExpiredTotal = rs.declExpiredTotal;
                         d.resSkipped = rs.declSkipped;
-                        d.resWaiting = rs.waitingReads;
                         d.resBytes = rs.bytesStored;
                         d.resDataFrames = rs.dataFrames;
                         d.resOffers = rs.offers;
-                        d.resHasUnanswered = wire.hasUnanswered;
-                        d.resOldestUnansweredAgeMs = wire.oldestUnansweredAgeMs;
-                        d.resOutstandingBatchSize = uint32_t(wire.outstandingBatchSize);
-                        d.resOutstandingUrgent = wire.outstandingBatchUrgent;
-                        d.resXfersOpen = uint32_t(wire.xfersOpen);
-                        d.resHasLastData = wire.hasLastData;
-                        d.resLastDataAgeMs = wire.lastDataAgeMs;
-                        d.resRetried = rs.declRetried;
-                        d.resGaveUp = rs.declGaveUp;
-                        d.resXferTimeouts = rs.xferTimeouts;
                     }
                     d.resMissing = mapMissingResources.size();
                     if (!mapMissingResources.empty() && now >= missingScanAt) {
@@ -1565,11 +1546,10 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                         int shown = 0;
                         for (const auto& [rid, u] : users) {
                             if (shown++ == 12) break;
-                            detail += QStringLiteral("%1id=%2 ord=%3 pump=%4 x%5 '%6'")
+                            detail += QStringLiteral("%1id=%2 ord=%3 x%4 '%5'")
                                           .arg(detail.isEmpty() ? "" : "; ")
                                           .arg(rid, 8, 16, QLatin1Char('0'))
                                           .arg(ordinalOf[rid])
-                                          .arg(s.resources().stateOf(rid))
                                           .arg(u.second)
                                           .arg(QString::fromStdString(u.first).left(32));
                         }

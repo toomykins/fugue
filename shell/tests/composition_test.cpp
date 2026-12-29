@@ -279,15 +279,15 @@ private slots:
         direct.filters = {f};
         QVERIFY(direct.valid({992, 672}));
     }
-    // /tg/ (NSV13) gives every atom, plane masters included, vis_flags = VIS_INHERIT_PLANE (0x10; wire var 0x2000).
-    // That flag only matters to an atom shown through a vis_contents holder, so it must not make a plane master
-    // unsupported: every master was refused, every plane with a master was dropped, and the map came out black. Other
-    // vis_flags still refuse the master, as before.
-    void masterWithInheritPlaneVisFlagStillDraws() {
-        auto master = [](int visFlags, int blend) {
+    // vis_flags (wire var 0x2000) only matter to an atom shown through a vis_contents holder. Stock 516 draws a plane
+    // master alike with none, any one or all of them; /tg/-derived games set VIS_INHERIT_PLANE (0x10) on every atom.
+    void masterWithVisFlagsStillDraws() {
+        auto hex = [](unsigned value) { return QString::asprintf("%02x%02x", value & 0xff, value >> 8 & 0xff); };
+        auto master = [&](unsigned visFlags, int blend) {
             QJsonArray vars;
-            if (visFlags) vars.append(QJsonObject{{"bit", 0x2000}, {"data", visFlags == 0x10 ? "1000" : "2000"}});
-            if (blend) vars.append(QJsonObject{{"bit", 0x100}, {"data", "04"}});
+            if (visFlags) vars.append(QJsonObject{{"bit", 0x2000}, {"data", hex(visFlags)}});
+            if (blend) vars.append(QJsonObject{{"bit", 0x100}, {"data", QString::asprintf("%02x", blend)}});
+
             return QJsonObject{{"plane", -90}, {"vars", vars}};
         };
         auto decode = [](const QJsonObject& fields) {
@@ -295,9 +295,11 @@ private slots:
                 model::appearanceOf(QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString()), true);
         };
         QVERIFY(decode(master(0, 0)).supported);
-        QVERIFY(decode(master(0x10, 0)).supported);
-        QVERIFY(decode(master(0x10, 4)).supported);  // a multiply master (NSV13 parallax and lighting)
-        QVERIFY(!decode(master(0x20, 0)).supported);
+        for (unsigned flags : {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0xff}) {
+            QVERIFY(decode(master(flags, 0)).supported);
+            QVERIFY(decode(master(flags, 4)).supported);
+        }
+
         // The plan keeps the plane under such a master instead of refusing it.
         auto sprite = [](int plane, bool isMaster) {
             MapSprite s;

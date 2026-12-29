@@ -96,13 +96,6 @@ elseif(ANDROID)
   message(STATUS "fugue-android: Android build without tracker support (FUGUE_OPENMPT=OFF): MOD/S3M/XM/IT music will be refused")
 endif()
 
-# MIDI (audio/midi.cpp): Standard MIDI Files rendered by the vendored TinySoundFont from the General MIDI soundfont Fugue
-# ships (packaging/android/assets/midi/fugue-gm.sf3: an APK asset on Android, installed next to the executable on desktop;
-# see app/CMakeLists.txt and audio/midi_desktop.cpp). ON on every platform; -DFUGUE_MIDI=OFF refuses MIDI as unsupported.
-option(FUGUE_MIDI "MIDI playback through TinySoundFont" ON)
-if(FUGUE_MIDI)
-  target_compile_definitions(fugue_audio PRIVATE FUGUE_HAVE_MIDI=1)
-endif()
 # MP3 (audio/mp3.cpp): decoded with the vendored dr_mp3 (public domain / MIT-0). ON on every platform; OFF refuses MP3 as
 # unsupported, as before.
 option(FUGUE_MP3 "MP3 playback through dr_mp3" ON)

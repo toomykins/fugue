@@ -250,9 +250,12 @@ void CompositionPlan::plan() {
     // both use these passes, bounds, precision and global work/storage limits.
     int emptyMask = -1;
     // content: the unpadded surface stock filters (an atom's parts); initial: Fugue's padded capture around it.
-    auto applyEffects = [&](int result, const PlaneEffects* effects, QRect initial = {}, QRect content = {}) {
+    // maskBox: where alpha masks are centred, when not on content.
+    auto applyEffects = [&](int result, const PlaneEffects* effects, QRect initial = {}, QRect content = {},
+                            QRect maskBox = {}) {
         if (initial.isEmpty()) initial = source;
         if (content.isEmpty()) content = initial;
+        if (maskBox.isEmpty()) maskBox = content;
         MapSprite quad;
         quad.kind = MapSprite::Screen;
         quad.position = initial.topLeft();
@@ -614,16 +617,16 @@ void CompositionPlan::plan() {
                     named.renderSource = filter.source;
                     Item copy{generated(std::move(named))};
                     copy.maskOffset = QPoint(int(std::lround(filter.x)), int(std::lround(filter.y)));
-                    copy.maskCentre = content;
+                    copy.maskCentre = maskBox;
                     if (filter.icon != UINT32_MAX) {  // not loaded yet: an empty mask
                         auto icon = quad;
                         icon.renderSource.clear();
                         if (filter.image) {
                             icon.image = *filter.image;
                             icon.size = icon.image.size();
-                            icon.position = content.topLeft() + copy.maskOffset +
-                                            QPoint((content.width() - icon.size.width()) / 2,
-                                                   (content.height() - icon.size.height()) / 2);
+                            icon.position = maskBox.topLeft() + copy.maskOffset +
+                                            QPoint((maskBox.width() - icon.size.width()) / 2,
+                                                   (maskBox.height() - icon.size.height()) / 2);
                         }
                         copy = filter.image ? Item{generated(std::move(icon))}
                                             : Item{generated(std::move(icon)), emptyMask};
@@ -740,9 +743,10 @@ void CompositionPlan::plan() {
                         ? g->effects.get()
                         : nullptr;
                 const QRect content = bounds;
+                const QRect maskBox = g->maskBox.isEmpty() ? content : g->maskBox.translated(s->groupOrigin);
                 if (g->effects) {
-                    auto masks = inputMasks(*g->effects, content);
-                    targetMasks(masks, *g->effects, content, local, sprites);
+                    auto masks = inputMasks(*g->effects, maskBox);
+                    targetMasks(masks, *g->effects, maskBox, local, sprites);
                     if (!masks.empty()) groupMasks[{key.first, key.second}] = std::move(masks);
                 }
                 if (effects)
@@ -754,7 +758,7 @@ void CompositionPlan::plan() {
                 if (bounds.width() > 8192 || bounds.height() > 8192) throw PlanRejection{PlanRejection::InvalidPass};
                 int input = capturePlane(std::move(items), bounds);
                 if (effects) {
-                    const auto [filtered, filteredQuad] = applyEffects(input, effects, bounds, content);
+                    const auto [filtered, filteredQuad] = applyEffects(input, effects, bounds, content, maskBox);
                     input = filtered;
                     bounds = QRect(filteredQuad.position, filteredQuad.size);
                 }

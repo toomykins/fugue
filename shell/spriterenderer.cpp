@@ -149,11 +149,7 @@ std::shared_ptr<const CompositionPlan> SpriteRenderer::preparedPlan() const {
     return d_->prepared ? d_->plan : nullptr;
 }
 SpriteRenderer::Stats SpriteRenderer::takeStats() {
-    auto result = d_->stats;
-    result.texturesLive = d_->textures.size();
-    uint64_t bytes = 0;
-    for (const auto& [key, t] : d_->textures) bytes += uint64_t(t.image.sizeInBytes());
-    result.textureBytes = bytes;
+    const auto result = d_->stats;
     d_->stats.preparations = d_->stats.replays = d_->stats.planRefusals = 0;
     d_->stats.prepareMs = 0;
     return result;
@@ -164,7 +160,6 @@ bool SpriteRenderer::initialize(QRhi* rhi, QRhiRenderPassDescriptor* pass, int s
     d.rhi = rhi;
     d.finalPass = pass;
     d.samples = samples;
-    d.stats.maxTexture = rhi->resourceLimit(QRhi::TextureSizeMax);
     d.stride = rhi->ubufAligned(Impl::uniformBytes);
     // Float surfaces are RGBA32F where it renders. Hardware blending into RGBA16F rounds its result differently by driver
     // (NVIDIA to nearest, Mesa toward zero), and the next byte rounding turns that ulp into a byte, compounding through
@@ -240,12 +235,6 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
     d.stats.rejection = plan.rejection;
     d.stats.candidatePasses = plan.passes.size();
     d.stats.reachablePasses = plan.livePasses;
-    d.stats.floatSurfaces = d.floatSurfaces;
-    d.stats.floatFormat32 = d.floatFormat == QRhiTexture::RGBA32F;
-    d.stats.refusedPlanes.clear();
-    for (const auto& [plane, disposition] : plan.masterDisposition)
-        if (disposition == CompositionPlan::MasterDisposition::Refused)
-            d.stats.refusedPlanes += (d.stats.refusedPlanes.isEmpty() ? "" : ",") + QString::number(plane);
     d.stats.composition = plan.metrics;
     if (!plan.supported) {
         ++d.stats.planRefusals;
@@ -281,8 +270,6 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             s.texture.reset(d.rhi->newTexture(format, storage.sizes[i], 1, QRhiTexture::RenderTarget));
             if (!s.texture->create()) {
                 s = {};  // a half-built slot passes the size/format check next frame and is never rebuilt
-                ++d.stats.surfaceFailures;
-                d.stats.lastAbort = QStringLiteral("surface %1x%2").arg(storage.sizes[i].width()).arg(storage.sizes[i].height());
                 return 0;
             }
             s.target.reset(d.rhi->newTextureRenderTarget(
@@ -392,14 +379,6 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
                 t.image = sprite.image;
                 t.texture.reset(d.rhi->newTexture(QRhiTexture::RGBA8, sprite.image.size()));
                 if (!t.texture->create()) {
-                    ++d.stats.textureFailures;
-                    d.stats.largestTexture = d.stats.largestTexture.expandedTo(sprite.image.size());
-                    d.stats.lastAbort = QStringLiteral("texture %1x%2 plane=%3 kind=%4 (limit %5)")
-                                            .arg(sprite.image.width())
-                                            .arg(sprite.image.height())
-                                            .arg(sprite.plane)
-                                            .arg(int(sprite.kind))
-                                            .arg(d.stats.maxTexture);
                     d.textures.erase(it);
                     return false;
                 }
@@ -410,11 +389,7 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             if (!selected) selected = d.bindings(t.texture.get(), sprite.smooth);
             bindings = selected.get();
         }
-        if (!bindings) {
-            ++d.stats.bindingFailures;
-            d.stats.lastAbort = QStringLiteral("bindings plane=%1 kind=%2").arg(sprite.plane).arg(int(sprite.kind));
-            return false;
-        }
+        if (!bindings) return false;
         // World sprites end where stock draws the world (mapWorldClip), turned ones too; screen objects and surfaces
         // do not (stock 516.1689, master-screen-loc-world "|wide-fx": a sprite turned by 45 degrees in the view's left
         // column is cut by the strip, one in a black added tile is not drawn).
@@ -589,7 +564,6 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
                                                                    : 0;
         auto* descriptor = offscreen == 2 ? d.byteCapturePass.get() : offscreen ? d.offscreenPass.get() : d.finalPass;
         if (!d.pipeline(offscreen, blend, descriptor)) {
-            // Roll back this sprite's vertices and uniform slot: the rest of the draw order must not see them.
             vertices.resize(first);
             if (addedUniform != colors.end()) {
                 colors.erase(addedUniform);
@@ -597,8 +571,6 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
                 uniforms.resize(size_t(drawCount) * d.stride);
                 lastUniform = UINT32_MAX;
             }
-            ++d.stats.pipelineFailures;
-            d.stats.lastAbort = QStringLiteral("pipeline blend=%1 plane=%2 kind=%3").arg(blend).arg(sprite.plane).arg(int(sprite.kind));
             return false;
         }
         const quint32 emitted = quint32(vertices.size()) - first;  // 6, or three per triangle of a cut turned quad
@@ -609,16 +581,13 @@ uint64_t SpriteRenderer::prepare(QRhiResourceUpdateBatch* updates, const MapSpri
             draws.push_back({bindings, first, offset, blend, emitted});
         return true;
     };
-    // A sprite whose resource cannot be made (a texture over the device limit, no pipeline) is left out and counted; the
-    // rest of the draw order still draws. Ending the preparation there would blank every sprite after it.
+    // A sprite whose resource cannot be made is left out; ending here would drop every sprite after it.
     for (int i : plan.schedule) {
         const auto& pass = plan.passes[i];
         for (const auto& item : pass.items)
-            if (!record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput))
-                ++d.stats.spritesSkipped;
+            record(item, d.passDraws[i], pass.byteCapture ? 2 : 1, pass.bounds, pass.straightOutput);
     }
-    for (const auto& item : final)
-        if (!record(item, d.finalDraws, false, source)) ++d.stats.spritesSkipped;
+    for (const auto& item : final) record(item, d.finalDraws, false, source);
     // Animation cells disappear from a single plan but return on the next cycle.
     // Keep a bounded idle texture working set instead of uploading every cycle.
     uint64_t idleBytes = 0;

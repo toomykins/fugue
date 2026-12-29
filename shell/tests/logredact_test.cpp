@@ -9,22 +9,22 @@ class LogRedactTest : public QObject {
     Q_OBJECT
 private slots:
     void accountEqualsValue() {
-        QCOMPARE(redactLine("[android] decideAccount result kind=2 account=JohnDoe reason=ok"),
+        QCOMPARE(redactLine("[android] decideAccount result kind=2 account=ExamplePlayer reason=ok"),
                  QString("[android] decideAccount result kind=2 account=<account> reason=ok"));
-        QCOMPARE(redactLine("start dialog target=1.2.3.4:5000 account=jknpj keyTxt=/data/x/key.txt"),
+        QCOMPARE(redactLine("start dialog target=1.2.3.4:5000 account=ExampleKey keyTxt=/data/x/key.txt"),
                  QString("start dialog target=1.2.3.4:5000 account=<account> keyTxt=/data/x/key.txt"));
     }
     void identityFiles() {
-        QCOMPARE(redactLine("loaded /data/user/0/io/files/.fugue/identity-jknpj ok"),
+        QCOMPARE(redactLine("loaded /data/user/0/io/files/.fugue/identity-ExampleKey ok"),
                  QString("loaded /data/user/0/io/files/.fugue/identity-<account> ok"));
         QCOMPARE(redactLine("usage: --identity-file path"), QString("usage: --identity-file path"));
     }
     void accountLoginLines() {
-        QCOMPARE(redactLine("[session] account login: sending a 41-byte 0x1a record for jknpj (contents never logged)"),
+        QCOMPARE(redactLine("[session] account login: sending a 41-byte 0x1a record for ExampleKey (contents never logged)"),
                  QString("[session] account login: sending a 41-byte 0x1a record for <account> (contents never logged)"));
-        QCOMPARE(redactLine("[app] account jknpj (signed in through the pager): identity from key.txt"),
+        QCOMPARE(redactLine("[app] account ExampleKey (signed in through the pager): identity from key.txt"),
                  QString("[app] account <account> (signed in through the pager): identity from key.txt"));
-        QCOMPARE(redactLine("[app] account jknpj: identity from key.txt"),
+        QCOMPARE(redactLine("[app] account ExampleKey: identity from key.txt"),
                  QString("[app] account <account>: identity from key.txt"));
         // not an account name
         QCOMPARE(redactLine("account login: sign-in failed"), QString("account login: sign-in failed"));
@@ -50,21 +50,21 @@ private slots:
                  QString("<memory map line omitted>"));
     }
     void spacedAndQuotedKeys() {
-        QCOMPARE(redactLine("decideAccount: accountGiven=1 account=John Doe playerLaunch=0"),
+        QCOMPARE(redactLine("decideAccount: accountGiven=1 account=Example Player playerLaunch=0"),
                  QString("decideAccount: accountGiven=1 account=<account> playerLaunch=0"));
-        QCOMPARE(redactLine("account=\"John Doe\" keyTxt=<set>"), QString("account=<account> keyTxt=<set>"));
-        QCOMPARE(redactLine("decideAccount result kind=2 account=John Doe reason=ok"),
+        QCOMPARE(redactLine("account=\"Example Player\" keyTxt=<set>"), QString("account=<account> keyTxt=<set>"));
+        QCOMPARE(redactLine("decideAccount result kind=2 account=Example Player reason=ok"),
                  QString("decideAccount result kind=2 account=<account> reason=ok"));
-        QCOMPARE(redactLine("start account=John Doe"), QString("start account=<account>"));
-        QCOMPARE(redactLine("(account=jknpj, target=x)"), QString("(account=<account>, target=x)"));
+        QCOMPARE(redactLine("start account=Example Player"), QString("start account=<account>"));
+        QCOMPARE(redactLine("(account=ExampleKey, target=x)"), QString("(account=<account>, target=x)"));
     }
     void failureReasons() {
-        QCOMPARE(redactLine("[app] decideAccount failed: no cached identity for John Doe (no record); run the pager's -login once"),
+        QCOMPARE(redactLine("[app] decideAccount failed: no cached identity for Example Player (no record); run the pager's -login once"),
                  QString("[app] decideAccount failed: no cached identity for <account> (no record); run the pager's -login once"));
-        QCOMPARE(redactLine("reason=no cached identity for jknpj (x)"), QString("reason=no cached identity for <account> (x)"));
-        QCOMPARE(redactLine("signed-in account John Doe has no usable identity (bad): a guest"),
+        QCOMPARE(redactLine("reason=no cached identity for ExampleKey (x)"), QString("reason=no cached identity for <account> (x)"));
+        QCOMPARE(redactLine("signed-in account Example Player has no usable identity (bad): a guest"),
                  QString("signed-in account <account> has no usable identity (bad): a guest"));
-        QCOMPARE(redactLine("signed-in account jknpj has no usable identity (bad): a guest"),
+        QCOMPARE(redactLine("signed-in account ExampleKey has no usable identity (bad): a guest"),
                  QString("signed-in account <account> has no usable identity (bad): a guest"));
     }
     void secretTerminators() {
@@ -75,17 +75,17 @@ private slots:
         QCOMPARE(redactLine("/0123456789abcdef0123456789abcdef0"), QString("/0123456789abcdef0123456789abcdef0"));
     }
     void knownAccountLiterals() {
-        const QStringList known{"John Doe", "jknpj"};
+        const QStringList known{"Example Player", "ExampleKey"};
         const auto k = knownPatterns(known);
-        QCOMPARE(redactLine("hello JOHN DOE and john_doe and johndoe and JkNpJ", k),
+        QCOMPARE(redactLine("hello EXAMPLE PLAYER and example_player and exampleplayer and ExAmPlEkEy", k),
                  QString("hello <account> and <account> and <account> and <account>"));
-        QCOMPARE(redactLine("path /data/john doe/x", k), QString("path /data/<account>/x"));
+        QCOMPARE(redactLine("path /data/example player/x", k), QString("path /data/<account>/x"));
         // short names are ignored, crash frames survive
         QCOMPARE(redactLine("ab ab", knownPatterns({"ab"})), QString("ab ab"));
         const QString frame = "#03 pc 000000000012ab34  /data/app/lib/libfugue-android_arm64-v8a.so (BrowseHost::open+120)";
         QCOMPARE(redactLine(frame, k), frame);
-        const QString out = redactLog("zzz John Doe zzz\n=== CRASH ===", known);
-        QVERIFY(!out.contains("John Doe"));
+        const QString out = redactLog("zzz Example Player zzz\n=== CRASH ===", known);
+        QVERIFY(!out.contains("Example Player"));
         QVERIFY(out.contains("=== CRASH ==="));
     }    void guestLinesKeepTheirFields() {
         QCOMPARE(redactLine("decideAccount result kind=0 account= reason=no --account foo (x): a guest"),

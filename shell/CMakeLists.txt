@@ -11,6 +11,9 @@ find_package(Qt6 6.7 REQUIRED COMPONENTS ShaderTools)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)   # fugue.qrc: Fugue's icon (shell/fugueicon.h)
 file(GLOB shell_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+if(NOT TARGET SDL3::SDL3)  # FUGUE_GAMEPAD (top-level CMakeLists.txt)
+  list(FILTER shell_srcs EXCLUDE REGEX "/sdlgamepad\\.cpp$")
+endif()
 if(FUGUE_HTML_BACKEND STREQUAL "webengine")
   list(FILTER shell_srcs EXCLUDE REGEX "/(browserpane|browsehost)_none\\.cpp$")
   list(FILTER shell_srcs EXCLUDE REGEX "/browserpane_android\\.cpp$")
@@ -34,6 +37,10 @@ else()
   set(_shell_html_libs "")
 endif()
 add_library(fugue_shell STATIC ${shell_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fugue.qrc)
+if(TARGET SDL3::SDL3)
+  target_link_libraries(fugue_shell PRIVATE SDL3::SDL3)
+  target_compile_definitions(fugue_shell PUBLIC FUGUE_HAVE_GAMEPAD=1)
+endif()
 target_include_directories(fugue_shell PUBLIC ${PROJECT_SOURCE_DIR})
 # fugue_canon: model/json.cpp calls canon::str.
 target_link_libraries(fugue_shell PUBLIC fugue_skin fugue_render fugue_proto fugue_model fugue_net fugue_canon Qt6::Widgets ${_shell_html_libs} Qt6::Network)
@@ -216,6 +223,7 @@ if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/compositiongpu_test.cpp)
 fugue_shell_gpu_test(shell_composition_plane_relay_gpu "composition;gpu" fugue_tests compositiongpu planeRelayReplay -o -,txt)
   fugue_shell_gpu_test(shell_composition_wide_map_gpu "composition;gpu" fugue_tests compositiongpu masterLocWideReplay -o -,txt)
   fugue_shell_gpu_test(shell_composition_material_gpu "composition;gpu" fugue_tests compositiongpu contributorMaterialGpu -o -,txt)
+  fugue_shell_gpu_test(shell_composition_skip_gpu "composition;gpu" fugue_tests compositiongpu aFailingSpriteDoesNotBlankTheRest -o -,txt)
 endif()
 foreach(animation_test clientanim_test movanim_test visanim_test runechat_test composition_test)
   if(TARGET ${animation_test})
@@ -281,13 +289,20 @@ if(TARGET clientmenu_test)
   set_tests_properties(shell_clientmenu_native PROPERTIES LABELS "clientmenu;native" RUN_SERIAL TRUE
     ENVIRONMENT "${_shell_profile_env};QT_QPA_PLATFORM=${_shell_native_platform}")
 endif()
+fugue_shell_test(shell_gamepadmap gamepadmap_test) # stick quantization, direction diffs, zoom repeat
+fugue_shell_test(shell_gamepadrouter gamepadrouter_test) # active pad, arrow keys, clicks, menu, ignored while inactive
+if(TARGET SDL3::SDL3)
+  fugue_shell_test(shell_sdlgamepad sdlgamepad_test) # the SDL backend against a virtual SDL gamepad
+  if(TARGET sdlgamepad_test)
+    target_link_libraries(sdlgamepad_test PRIVATE SDL3::SDL3)
+  endif()
+endif()
 fugue_shell_test(shell_input    input_test)       # keys -> their macro bindings only, command routing
 fugue_shell_test(shell_popupgeometry  popupgeometry_test)  # Android popup sheet: device px -> logical once, clamp inside client
 fugue_shell_test(shell_imeinset  imeinset_test)  # Android keyboard inset: native px -> logical once, docked/floating/hidden
 fugue_shell_test(shell_logredact  logredact_test)  # Android Logs/Copy redaction: accounts and secrets go, diagnostics stay
 fugue_shell_test(shell_exitinfo  exitinfo_test)  # Android Logs: previous-run exit info, trace excerpts, previous-run log tail, redaction of all of it
 fugue_shell_test(shell_backdecision  backdecision_test)  # Android Back: popup, quit confirmation, game screen, start dialog
-fugue_shell_test(shell_gamepad  gamepadmap_test)  # pure gamepad mapping: deadzone/hysteresis, direction diff, zoom repeat
 fugue_shell_test(shell_screenshot screenshot_test) # PNG saves, naming, default screenshot controls
 fugue_shell_test(shell_live     live_test)        # winset -> widgets, menu bar, skin button / menu commands, cross-thread sync
 fugue_shell_test(shell_browse   browse_test)      # browse(): popups, loopback origin, page<->client bridge, chat page

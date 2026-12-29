@@ -19,7 +19,6 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,8 +30,7 @@
 
 namespace fugue::audio {
 
-// Every clip is resampled anyway (sound.frequency), so the output rate is free. 44.1 kHz needs no negotiation on desktop;
-// Android's native rate is 48 kHz, and opening AAudio at it keeps the device's MMAP fast path (no rate conversion).
+// Every clip is resampled anyway (sound.frequency), so the output rate is free. Android's native rate is 48 kHz.
 #ifdef __ANDROID__
 constexpr int kAudioRate = 48000;
 #else
@@ -95,14 +93,9 @@ private:
         Bytes bytes;
         std::string name;
         bool stop = false;
-        bool midi = false;  // routed to the MIDI worker
-        std::chrono::steady_clock::time_point queued = std::chrono::steady_clock::now();
     };
-    void runJob(Job& j);
     void decodeLoop();
-    void midiLoop();
     void outputLoop();
-    void startMidiWorker();
     std::shared_ptr<const Clip> clipFor(uint32_t id, const Bytes& b, const std::string& name, bool& refused);
 
     int rate_;
@@ -113,31 +106,18 @@ private:
     std::string sinkName_;
 
     std::mutex jobMu_;
-    std::condition_variable jobCv_, midiCv_;
+    std::condition_variable jobCv_;
     std::deque<Job> jobs_;
-    // MIDI has its own worker: a font load or a pre-render must never make an Ogg/WAV sound wait behind it (and the
-    // reverse: the decoder thread never touches MIDI). Started by the first MIDI resource that arrives.
-    std::deque<Job> midiJobs_;
-    int midiBusy_ = 0;  // MIDI jobs being decoded right now (a stop is also sent down the MIDI queue while > 0)
-    std::atomic<bool> midiStarted_{false};
-    int staleDropped_ = 0;
-    int64_t lastStaleNoteMs_ = 0;
 
-    // Decoded-clip cache, LRU: a hit moves the clip to the back of `order_`, eviction takes the front, so what a round
-    // keeps playing stays and a sound heard once ages out. Refused clips are negative-cached and never evicted.
-    struct Cached {
-        std::shared_ptr<const Clip> clip;  // nullptr = refused
-        std::list<uint32_t>::iterator pos;  // in order_ (end() for a refused clip)
-    };
     mutable std::mutex cacheMu_;
-    std::map<uint32_t, Cached> clips_;
-    std::list<uint32_t> order_;
+    std::map<uint32_t, std::shared_ptr<const Clip>> clips_;  // id -> decoded; nullptr = negative-cached (refused)
+    std::deque<uint32_t> order_;
     size_t cacheBytes_ = 0;
     Stats st_;  // guarded by cacheMu_ (blocks/peakBlocks by the atomics below)
 
     std::atomic<uint64_t> blocks_{0}, peak_{0};
     std::atomic<bool> quit_{false};
-    std::thread decoder_, midi_, output_;
+    std::thread decoder_, output_;
 };
 
 // The session-thread half: 0x006d frames in, resolved plays out to a Player. Callbacks keep it free of net/ and model/.

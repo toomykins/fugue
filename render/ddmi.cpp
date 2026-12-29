@@ -940,12 +940,14 @@ bool DdmiEvaluation::Impl::step(Clock::time_point deadline, uint64_t availableBy
                 }
                 maxFrames = std::max(maxFrames, uint64_t(std::max(1, int(int8_t(p[1])) + 1)));
                 if (int8_t(p[0]) >= 0) maxDirs = p[0] == 0 ? 1 : p[0] <= 3 ? 4 : 8;
-                // Existing states can expand in both axes; conservatively bound all.
-                for (const auto& s : ic.states) {
-                    maxFrames = std::max(maxFrames, uint64_t(s.frames));
-                    maxDirs = std::max(maxDirs, uint64_t(s.dirs));
-                }
-                cells = (ic.states.size() + 1) * maxFrames * maxDirs;
+                // One state is added, or the one of that name grows to hold what is inserted; the others stay as they are.
+                const std::string name = b.kind == Kind::String ? b.str : std::string();
+                for (const auto& s : ic.states)
+                    if (s.name == name) {
+                        maxFrames = std::max(maxFrames, uint64_t(s.frames));
+                        maxDirs = std::max(maxDirs, uint64_t(s.dirs));
+                    }
+                cells += maxFrames * maxDirs;
             } else if (op.tag == kOpBlend || op.tag == kOpBlendAt) {
                 uint64_t maxFrames = 1, maxDirs = 1;
                 for (const auto& s : other.states) {
@@ -973,8 +975,12 @@ bool DdmiEvaluation::Impl::step(Clock::time_point deadline, uint64_t availableBy
         // keep these products and sheet strides within uint64_t / int ranges.
         // Include metadata and expanded cell bookkeeping, not only pixel buffers.
         // An input or stack value already in liveBytes is not charged again when the op reads it in place.
-        const uint64_t liveBound =
-            liveBytes + 4 * ((sourceInPlace ? 0 : iconBytes(ic)) + otherStorage + outputPixels * 4 + cells * 256);
+        // Insert reads its target in place too, and holds it as cells and as the packed output: three copies cover both,
+        // the packing's padding and the one state that grows.
+        const bool insert = op.tag == kOpInsert || op.tag == kOpInsertF;
+        const uint64_t outputStorage = outputPixels * 4 + cells * 256;
+        const uint64_t liveBound = liveBytes + 4 * ((sourceInPlace || insert ? 0 : iconBytes(ic)) + otherStorage) +
+                                   (insert ? 3 : 4) * outputStorage;
         peak = std::max(peak, liveBound);
         if (liveBound > 64 * 1024 * 1024) {
             res.limited = true;

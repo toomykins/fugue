@@ -8,7 +8,7 @@
 | `proto/` | message decoders: one struct per message in `messages.h`, read in wire order by one `dec_<dir>_<type>_<name>.cpp` per message type, which also renders it as canonical JSON for the decoder registry and the development tools |
 | `model/` | the world model built from the decoded message structs (map, atoms, appearances, HUD, stat panel, verbs, browsers, chat) |
 | `skin/` | `.dmf` skin parser, layout, `winset` / `winget` rules, macros |
-| `audio/` | sound: Ogg Vorbis (vendored stb_vorbis), WAV, tracker modules (libopenmpt), the channel mixer, and the output sinks (Core Audio on macOS, external PCM players on Linux) |
+| `audio/` | sound: Ogg Vorbis (vendored stb_vorbis), MP3 (vendored dr_mp3), WAV, tracker modules (libopenmpt), the channel mixer, and the output sinks (Core Audio on macOS, external PCM players on Linux) |
 | `shell/` | the Qt Widgets/WebEngine window, worker scene preparation, QRhi MAP renderer, stat panel, input, HTML browser panes and loopback origin |
 | `account/` | account files, `key.txt` handling, login records, hub primitives |
 | `pager/` | the launcher: server list, sign-in, join logic, DreamSeeker command-line compatibility, window UI |

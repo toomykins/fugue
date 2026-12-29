@@ -108,7 +108,11 @@ int gpuProbeChild(int& argc, char** argv) {
         QRhiVulkanInitParams params;
         params.inst = &instance;
         rhi.reset(QRhi::create(QRhi::Vulkan, &params));
-        const int result = rhi ? 0 : 1;
+        // Hardware Vulkan only: a GPU without a Vulkan driver can still list Mesa's lavapipe, and drawing in software
+        // there would beat the hardware OpenGL candidate after it.
+        const bool lavapipeAsHardware =
+            rhi && qgetenv("FUGUE_GPU_BACKEND") == "vulkan" && drawsInSoftware(rhi->driverInfo());
+        const int result = rhi && !lavapipeAsHardware ? 0 : 1;
         rhi.reset();  // before the instance goes
         return result;
 #else
@@ -349,6 +353,7 @@ MapPresentation MapWidget::presentation() const {
     return mapPresentation(size(), scene, tile, settings_);
 }
 QSize MapWidget::presentedViewSize() const { return presentation().destination.size().toSize(); }
+QPointF MapWidget::presentedCenter() const { return presentation().destination.center(); }
 QPointF MapWidget::sceneToWidget(QPointF scenePixel) const {
     const auto placement = presentation();
     return placement.destination.topLeft() + scenePixel * placement.scale;
@@ -797,26 +802,27 @@ void MapWidget::wheelEvent(QWheelEvent* e) {
     e->accept();
 }
 bool MapWidget::clickAt(QPointF position, Qt::MouseButton button, Qt::KeyboardModifiers mods) {
-    if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton))
-        return false;
-    const QPoint global = mapToGlobal(position.toPoint());
-    pressPointer(position, global, mods, button);
+    if (!input_ || (button != Qt::LeftButton && button != Qt::RightButton && button != Qt::MiddleButton)) return false;
+    if (presses_.contains(int(button))) return false;  // the mouse already holds it
+    // Route synthetic device input through the ordinary mouse handlers.
+    const QPointF global = mapToGlobal(position.toPoint());
+    QMouseEvent press(QEvent::MouseButtonPress, position, global, button, button, mods);
+    mousePressEvent(&press);
     if (!presses_.contains(int(button))) return false;
-    releasePointer(position, global, mods, button);
+    QMouseEvent release(QEvent::MouseButtonRelease, position, global, button, Qt::NoButton, mods);
+    mouseReleaseEvent(&release);
+
     return true;
 }
 bool MapWidget::wheelAt(QPointF position, int notches, Qt::KeyboardModifiers mods) {
     if (!input_ || notches == 0) return false;
-    const QPoint global = mapToGlobal(position.toPoint());
-    auto p = pointerAt(position, global, mods, Qt::NoButton);
+    auto p = pointerAt(position, mapToGlobal(position.toPoint()), mods, Qt::NoButton);
     if (!p) return false;
-    const int step = notches > 0 ? 1 : -1;
     p->kind = MapPointer::Wheel;
-    for (int i = 0; i < std::abs(notches); ++i) {
-        p->dx = 0;
-        p->dy = 120.0f * step;
-        input_(*p);
-    }
+    p->dx = 0;
+    p->dy = 120.0f * (notches > 0 ? 1 : -1);
+    for (int i = 0; i < std::abs(notches); ++i) input_(*p);
+
     return true;
 }
 void MapWidget::contextMenuEvent(QContextMenuEvent* e) {
@@ -1308,7 +1314,8 @@ void MapWidget::render(QRhiCommandBuffer* cb) {
         spriteRenderer_->renderOffscreen(cb, updates);
         updates = nullptr;
     }
-    // Unsupported or failed-resource compositions are never partially presented.
+    // Unsupported compositions, or a frame whose surfaces or buffers fail, are not presented; a sprite whose resource
+    // failed is skipped and the rest is shown.
     const bool complete = resourcesReady && spriteRenderer_ && spriteRenderer_->ready();
     if (complete) {
         cb->beginPass(sceneTarget_.get(), Qt::black, {1.0f, 0}, updates);

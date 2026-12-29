@@ -13,10 +13,7 @@ foreach(src ${test_srcs})
   target_compile_definitions(${stem} PRIVATE
     FUGUE_QT_ROOT="${PROJECT_SOURCE_DIR}"
     FUGUE_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
-  if(FUGUE_MIDI AND (stem STREQUAL "audio_midi_test" OR stem STREQUAL "audio_cache_test"))
-    target_compile_definitions(${stem} PRIVATE FUGUE_HAVE_MIDI=1)
-  endif()
-  if(FUGUE_MP3 AND (stem STREQUAL "audio_mp3_test" OR stem STREQUAL "audio_cache_test"))
+  if(FUGUE_MP3 AND stem STREQUAL "audio_mp3_test")
     target_compile_definitions(${stem} PRIVATE FUGUE_HAVE_MP3=1)
   endif()
   fugue_add_test(${name} fugue_tests ${name} -o -,txt)

@@ -2,7 +2,9 @@
 #include <QtTest>
 #include <QSet>
 #include "tests/testmain.h"
+#include <algorithm>
 #include <bit>
+#include <optional>
 #include "shell/entitymap.h"
 #include "shell/namedmap.h"
 #include "shell/tests/iconfixture.h"
@@ -56,6 +58,12 @@ struct Scene {
         return scene.prepare(w, terrain.prepare(w, {}, now, false), reader(), now, stats, true);
     }
 };
+shell::MapSprites ofKind(const shell::MapSprites& sprites, shell::MapSprite::Kind kind) {
+    shell::MapSprites out;
+    for (const auto& s : sprites)
+        if (s.kind == kind) out.push_back(s);
+    return out;
+}
 void feed(model::Session& s, uint16_t type, const Bytes& bytes) { s.ingest(type, bytes); }
 Bytes membership(uint32_t holder, uint16_t key, std::vector<model::VisReference> refs) {
     Bytes bytes(9, 0);
@@ -170,6 +178,184 @@ private slots:
         restored[0].visHit = local[0].visHit;  // metadata values, not allocation identity
         QCOMPARE(restored, local);             // same authoritative identities, cached assets
     }
+    // BYOND 516.1689 draws a screen object that is also in a mob's vis_contents twice: as the HUD object, and on the
+    // holder at the holder's own position. Leaving client.screen or clearing its screen_loc keeps the copy on the
+    // holder; pixel offsets in its screen_loc move only the HUD copy.
+    void screenObjectInVisContentsDrawsOnHolder() {
+        auto w = world();
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        Scene scene;
+        const auto plain = ofKind(scene.draw(w), shell::MapSprite::Vis);
+        QCOMPARE(plain.size(), 1);
+
+        setFields(w.appearances[2], R"({"screenLoc":"1,1"})");
+        auto makeScreenObject = [&] {
+            w.hud[43] = {};
+            w.hudOrder = {43};
+            w.hudAppid[43] = 2;
+            w.hudIdentity[43] = {2, 100, 23};
+        };
+        makeScreenObject();
+        w.vis.erase(42);
+        const auto alone = ofKind(scene.draw(w), shell::MapSprite::Screen);
+        QCOMPARE(alone.size(), 1);
+
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        const auto both = scene.draw(w);
+        const auto onHolder = ofKind(both, shell::MapSprite::Vis);
+        const auto hud = ofKind(both, shell::MapSprite::Screen);
+        QCOMPARE(onHolder.size(), 1);
+        QCOMPARE(onHolder[0].atom, 43u);
+        QCOMPARE(onHolder[0].position, plain[0].position);
+        QCOMPARE(hud.size(), 1);
+        QCOMPARE(hud[0].position, alone[0].position);
+
+        const auto frame = scene.terrain.prepare(w, {}, 1, false);
+        auto clickOn = [&](const shell::MapSprite& s) {
+            return shell::mapPointerAt(s.position - frame.source.topLeft() + QPoint(16, 16), {96, 96}, {3, 3},
+                                       frame.source, frame.geometry, "main.map", true, both);
+        };
+        const auto onMob = clickOn(onHolder[0]);
+        QVERIFY(onMob && onMob->visHit);
+        QVERIFY(!onMob->screen);
+        QCOMPARE(onMob->click.over.kind, proto::enc::RefObj);
+        QCOMPARE(onMob->click.over.ref, 43u);
+        const auto onHud = clickOn(hud[0]);
+        QVERIFY(onHud);
+        QVERIFY(onHud->screen);
+
+        // Screen y grows upwards, sprite y downwards.
+        setFields(w.appearances[2], R"({"screenLoc":"1:8,1:4"})");
+        const auto shifted = scene.draw(w);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Vis).size(), 1);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Vis)[0].position, plain[0].position);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Screen).size(), 1);
+        QCOMPARE(ofKind(shifted, shell::MapSprite::Screen)[0].position, alone[0].position + QPoint(8, -4));
+
+        w.hud.erase(43);
+        w.hudOrder.clear();
+        w.hudAppid.erase(43);
+        w.hudIdentity.erase(43);
+        const auto visOnly = scene.draw(w);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Vis).size(), 1);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Vis)[0].position, plain[0].position);
+        QCOMPARE(ofKind(visOnly, shell::MapSprite::Screen).size(), 0);
+
+        setFields(w.appearances[2], R"({"screenLoc":"1,1"})");
+        makeScreenObject();
+        w.vis.erase(42);
+        const auto hudOnly = scene.draw(w);
+        QCOMPARE(ofKind(hudOnly, shell::MapSprite::Vis).size(), 0);
+        QCOMPARE(ofKind(hudOnly, shell::MapSprite::Screen).size(), 1);
+    }
+    void siblingOfScreenMemberStillDraws() {
+        auto w = world();
+        w.appearances[3] = w.appearances[2];
+        setFields(w.appearances[2], R"({"screenLoc":"EAST-1,NORTH-1"})");
+        w.atoms[44] = w.atoms[43];
+        w.atoms[44].appid = 3;
+        w.atoms[44].key = 101;
+        w.atoms[44].renderIdentity = 3;
+        QVERIFY(bind(w, 42, {{2, 43}, {2, 44}}));
+        Scene scene;
+        const auto onHolder = ofKind(scene.draw(w), shell::MapSprite::Vis);
+        QCOMPARE(onHolder.size(), 2);
+        QCOMPARE(onHolder[0].atom, 43u);
+        QCOMPARE(onHolder[1].atom, 44u);
+    }
+    // BYOND 516.1689 ignores an overlay's own screen_loc and draws it on its atom, in the HUD copy and on the holder.
+    void overlayScreenLocIsIgnoredOnAVisMember() {
+        auto w = world();
+        w.appearances[3] = w.appearances[2];
+        setFields(w.appearances[3], R"({})");
+        w.appearances[3].fields.iconResID = 0;
+        setFields(w.appearances[2], R"({"overlays":[3]})");
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        Scene scene;
+        auto positions = [](const shell::MapSprites& sprites, shell::MapSprite::Kind kind) {
+            std::vector<std::pair<int, int>> out;
+            for (const auto& s : ofKind(sprites, kind)) out.emplace_back(s.position.x(), s.position.y());
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        const auto plain = positions(scene.draw(w), shell::MapSprite::Vis);
+        QVERIFY(plain.size() >= 2);  // the member and its overlay
+        setFields(w.appearances[3], R"({"screenLoc":"3,3"})");
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
+        setFields(w.appearances[2], R"({"overlays":[3],"screenLoc":"1,1"})");
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
+
+        // The HUD object takes the ordinary path, so these checks pass without the fix; they guard that path.
+        w.hud[43] = {};
+        w.hudOrder = {43};
+        w.hudAppid[43] = 2;
+        w.hudIdentity[43] = {2, 100, 23};
+        const auto withLoc = positions(scene.draw(w), shell::MapSprite::Screen);
+        setFields(w.appearances[3], R"({})");
+        const auto withoutLoc = positions(scene.draw(w), shell::MapSprite::Screen);
+        QVERIFY(withoutLoc.size() >= 2);  // the member and its overlay
+        QCOMPARE(withLoc, withoutLoc);
+        QCOMPARE(positions(scene.draw(w), shell::MapSprite::Vis), plain);
+    }
+    // A grouped (KEEP_TOGETHER) HUD object still refuses an overlay with its own screen_loc; not checked against stock.
+    void groupedHudObjectStillRefusesOverlayScreenLoc() {
+        auto w = world();
+        w.atoms[42].hasPos = false;
+        w.appearances[3] = w.appearances[2];
+        setFields(w.appearances[3], R"({})");
+        w.appearances[3].fields.iconResID = 0;
+        setFields(w.appearances[2], R"({"appearanceFlags":67108864,"overlays":[3],"screenLoc":"1,1"})");
+        w.hud[43] = {};
+        w.hudOrder = {43};
+        w.hudAppid[43] = 2;
+        w.hudIdentity[43] = {2, 100, 23};
+        Scene scene;
+        QVERIFY(ofKind(scene.draw(w), shell::MapSprite::Screen).size() >= 2);  // the object and its overlay
+        setFields(w.appearances[3], R"({"screenLoc":"3,3"})");
+        QCOMPARE(ofKind(scene.draw(w), shell::MapSprite::Screen).size(), 0);
+    }
+    // BYOND 516.1689 draws a screen object held in a screen object's vis_contents inside the holder and at its own
+    // screen_loc; out of client.screen, only the copy inside the holder is left.
+    void screenObjectHeldByScreenObject() {
+        auto w = world();
+        w.atoms[42].hasPos = false;
+        setFields(w.appearances[1], R"({"screenLoc":"1,1"})");
+        w.appearances[1].fields.iconResID = 0;  // so that the holder itself draws
+        setFields(w.appearances[2], R"({"screenLoc":"3,3"})");
+        w.hud[42] = {};
+        w.hud[43] = {};
+        w.hudOrder = {42, 43};
+        w.hudAppid[42] = 1;
+        w.hudAppid[43] = 2;
+        w.hudIdentity[42] = {2, 99, 20};
+        w.hudIdentity[43] = {2, 100, 23};
+        Scene scene;
+        // A copy inside a screen holder is a Screen sprite that carries visHit.
+        auto screenAt = [](const shell::MapSprites& sprites, uint32_t atom, bool inside) {
+            for (const auto& s : ofKind(sprites, shell::MapSprite::Screen))
+                if (s.atom == atom && bool(s.visHit) == inside) return std::optional<QPoint>(s.position);
+            return std::optional<QPoint>();
+        };
+        const auto apart = scene.draw(w);
+        QVERIFY(screenAt(apart, 42, false) && screenAt(apart, 43, false));
+        QVERIFY(!screenAt(apart, 43, true));
+
+        QVERIFY(bind(w, 42, {{2, 43}}));
+        const auto held = scene.draw(w);
+        const auto inside = screenAt(held, 43, true);
+        QVERIFY(inside);
+        QCOMPARE(*inside - *screenAt(held, 42, false), QPoint(16, 0));  // at the holder, plus the member's pixel offset
+        QCOMPARE(screenAt(held, 43, false), screenAt(apart, 43, false));
+        QCOMPARE(screenAt(held, 42, false), screenAt(apart, 42, false));
+
+        w.hud.erase(43);
+        w.hudOrder = {42};
+        w.hudAppid.erase(43);
+        w.hudIdentity.erase(43);
+        const auto only = scene.draw(w);
+        QVERIFY(screenAt(only, 43, true));
+        QVERIFY(!screenAt(only, 43, false));
+    }
     void sharedGroupPlaybackAndRefusal() {
         shell::test::AttachmentTreeFixture f;
         QVERIFY2(f.load(), qPrintable(f.error));
@@ -236,10 +422,24 @@ private slots:
         for (qsizetype i = 0; i < f.sprites.size(); ++i)
             if (f.sprites[i].appearanceGroup)
                 QCOMPARE(plan->bindings[size_t(i)].refused, !f.sprites[i].appearanceGroup->transform.isIdentity());
-        // Unsupported grouped vis holders refuse the forest, not its siblings.
+        // A KEEP_TOGETHER member composes its own vis_contents in its surface: the copy under it joins its group and
+        // occurrence (stock 516.1684, as vg's mirror reflections).
         f.world.vis.replace(43, 2, {{2, 44}}, [&](uint32_t) { return uint64_t(3); });
         f.refresh();
-        QVERIFY(copies().empty());
+        const auto nested = copies();
+        QVERIFY(nested.size() > first.size());
+        int joined = 0;
+        for (const auto& sprite : nested) {
+            if (sprite.visHit->path.size() < 2) continue;
+            const auto parent = std::find_if(nested.begin(), nested.end(), [&](const auto& p) {
+                return p.visHit->path.size() == 1 && p.visHit->path[0] == sprite.visHit->path[0];
+            });
+            QVERIFY(parent != nested.end());
+            QCOMPARE(sprite.appearanceGroup, parent->appearanceGroup);
+            QCOMPARE(sprite.groupOccurrence, parent->groupOccurrence);
+            ++joined;
+        }
+        QVERIFY(joined > 0);
         f.world.vis.erase(43);
         fields = QJsonDocument::fromJson(QByteArray::fromStdString(fieldsJson(f.world.appearances[3]))).object();
         QJsonArray tooMany;
@@ -388,19 +588,28 @@ private slots:
         QCOMPARE(w.vis.pending(), size_t(2));
         record(s, 43, 2);
         QCOMPARE(w.vis.pending(), size_t(0));
-        const auto pinned = w.vis.lists.at(42).members[0].childIdentity;
-        QCOMPARE(pinned, w.atoms.at(43).renderIdentity);
+        const auto bound = w.vis.lists.at(42).members[0].childIdentity;
+        QCOMPARE(bound, w.atoms.at(43).renderIdentity);
+        // A new record in the child's slot is what the id names now: the members follow it.
         record(s, 43, 0);
-        QVERIFY(pinned != w.atoms.at(43).renderIdentity);
+        QVERIFY(bound != w.atoms.at(43).renderIdentity);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, w.atoms.at(43).renderIdentity);
+        QCOMPARE(w.vis.lists.at(42).members[1].childIdentity, w.atoms.at(43).renderIdentity);
+        const auto listIdentity = w.vis.lists.at(42).identity;
         feed(s, 0x8, membership(42, 1, {{2, 43}, {2, 43}}));
-        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, pinned);
+        QCOMPARE(w.vis.lists.at(42).identity, listIdentity);
         feed(s, 0x8, membership(42, 1, {}));
+        // The list names an id whose old record the client still holds; the server's answer that it is gone, and the
+        // new record in that slot, come later (vg's mirror proxies, deleted and recreated). Stock draws the new one.
+        record(s, 44, 2);
         feed(s, 0x8, membership(42, 1, {{2, 44}}));
         Bytes gone;
         putLe32(gone, 44);
         feed(s, 0x6f, gone);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, uint64_t(0));
+        QCOMPARE(w.vis.pending(), size_t(1));
         record(s, 44, 3);
-        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, UINT64_MAX);
+        QCOMPARE(w.vis.lists.at(42).members[0].childIdentity, w.atoms.at(44).renderIdentity);
         QCOMPARE(w.vis.pending(), size_t(0));
         w.resync.freed.insert(42);
         record(s, 42, 1);
@@ -724,7 +933,8 @@ private slots:
         image(0x35, 42, {43});
         QCOMPARE(w.vis.lists.at(key).identity, membershipId);
         record(s, 43, 3);
-        QCOMPARE(w.vis.lists.at(key).members[0].childIdentity, pinned);
+        QVERIFY(w.vis.lists.at(key).members[0].childIdentity != pinned);
+        QCOMPARE(w.vis.lists.at(key).members[0].childIdentity, w.atoms.at(43).renderIdentity);
         image(0x35, 44, {43});
         QVERIFY(w.vis.lists.at(key).identity != membershipId);
         Bytes gone;
@@ -811,7 +1021,13 @@ private slots:
         w.atoms[44].renderIdentity = 44;
         bind(w, 43, {{2, 44}});
         setFields(w.appearances[2], R"({"vars":[{"bit":8192,"data":"2000"}]})");
-        QVERIFY(scene.draw(w).isEmpty());  // inherited-ID atoms with vis children are unverified
+        // An inherited-ID member with vis children draws, and a VIS_INHERIT_ID copy under it takes the name it took.
+        const auto chained = scene.draw(w);
+        QCOMPARE(chained.size(), 2);
+        for (const auto& sprite : chained) {
+            QVERIFY(sprite.visHit);
+            QCOMPARE(sprite.visHit->target, uint32_t(42));
+        }
         w.vis.erase(43);
         setFields(w.appearances[2], "{}");
         for (uint32_t id = 44; id < 62; ++id) {

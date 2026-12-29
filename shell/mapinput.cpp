@@ -34,8 +34,11 @@ bool turnedPlanePart(const MapSprite& s) {
 // Independent Enter/Drag/Drop receipts establish original ink for those endpoints.
 // Neither contract admits generated ink, attachments, transforms or relay chains.
 bool filteredInputPart(const MapSprite& s) {
-    return planeInputPart(s) && s.mouseOpacity == 1 && s.image.size() == QSize(32, 32) && s.blend <= 1 &&
-           s.renderSource.isEmpty() && s.renderTarget.isEmpty();
+    // A solid world atom (e.g. full-tile glass) owns its entire source
+    // rectangle, including transparent pixels, even under a plane blur.
+    const bool solid = s.mouseOpacity == 2 && s.kind == MapSprite::Entity && !s.imageIdentity && !s.visHit;
+    return planeInputPart(s) && (s.mouseOpacity == 1 || solid) && s.image.size() == QSize(32, 32) &&
+           s.blend <= 1 && s.renderSource.isEmpty() && s.renderTarget.isEmpty();
 }
 // A plane filter (vg's size-0 perception blur on every master) does not
 // change which original pixels own input. Ordinary transformed entity parts,
@@ -685,8 +688,7 @@ std::optional<MapPointer> mapPointerAtPresentation(QPointF p, QRectF destination
             // corner, not the rendered pixel center (which can still show ink).
             const QPoint partPixel = groupPixel(pixel, binding);
             const QPoint samplePixel = planePixel(partPixel, it->plane, source, transforms, false);
-            // Only the recorded ordinary 32px source-alpha members are admitted.
-            // No filtered relays, attachment masks, opacity-2 or halo geometry.
+            // Hit the original part, excluding generated filter halos.
             if (outlines.count(it->plane) && !outlinedInputPart(*it)) continue;
             if (transforms.count(it->plane) &&
                 (!source.contains(samplePixel) || (!planeInputPart(*it) && !turnedPlanePart(*it))))

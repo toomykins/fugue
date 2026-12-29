@@ -113,17 +113,6 @@ function(fugue_finish_tests)
       endif()
     endforeach()
   endforeach()
-  if(FUGUE_MIDI)
-    # The suites that play MIDI through the desktop provider (tests/audio_midi_test.cpp) look for the soundfont beside the
-    # test runner, exactly where the application looks beside itself. (Here, not in tests/: the target belongs to this directory.)
-    set(_midi_assets "${PROJECT_SOURCE_DIR}/packaging/android/assets/midi")
-    add_custom_command(TARGET fugue_tests POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:fugue_tests>/midi"
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_midi_assets}/fugue-gm.sf3" "${_midi_assets}/FluidR3Mono_License.md"
-              "${_midi_assets}/NOTICE.txt" "${_midi_assets}/TinySoundFont-LICENSE.txt" "${_midi_assets}/TinyMidiLoader-LICENSE.txt"
-              "$<TARGET_FILE_DIR:fugue_tests>/midi"
-      VERBATIM)
-  endif()
   get_property(entries GLOBAL PROPERTY FUGUE_TEST_ENTRIES)
   file(CONFIGURE OUTPUT ${PROJECT_BINARY_DIR}/fugue_test_suites.inc
     CONTENT "${entries}" @ONLY)

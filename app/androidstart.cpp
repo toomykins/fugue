@@ -8,6 +8,7 @@
 #include "account/records.h"
 #include "pager/signin.h"
 #include "pager/target.h"
+#include "shell/paste.h"
 #include <QClipboard>
 #include <QCloseEvent>
 #include <QDialog>
@@ -116,14 +117,14 @@ public:
         form->setHorizontalSpacing(8);
         form->setVerticalSpacing(6);
         form->setColumnStretch(1, 1);
-        serverEdit_ = new QLineEdit(content);
+        serverEdit_ = shell::wirePaste(new QLineEdit(content));
         serverEdit_->setPlaceholderText(QStringLiteral("host:port"));
         serverEdit_->setMinimumHeight(42);
-        accountEdit_ = new QLineEdit(content);
+        accountEdit_ = shell::wirePaste(new QLineEdit(content));
         accountEdit_->setPlaceholderText(QStringLiteral("Your BYOND key (ckey)"));
         accountEdit_->setInputMethodHints(Qt::ImhNoAutoUppercase | Qt::ImhNoPredictiveText);
         accountEdit_->setMinimumHeight(42);
-        passEdit_ = new QLineEdit(content);
+        passEdit_ = shell::wirePaste(new QLineEdit(content));
         passEdit_->setEchoMode(QLineEdit::Password);
         passEdit_->setPlaceholderText(QStringLiteral("Not saved; sent only to BYOND"));
         passEdit_->setMinimumHeight(42);
@@ -265,7 +266,7 @@ private:
         auto* lay = new QVBoxLayout(&dlg);
         lay->setContentsMargins(8, 8, 8, 8);
         lay->setSpacing(6);
-        auto* view = new QPlainTextEdit(&dlg);
+        auto* view = shell::wirePaste(new QPlainTextEdit(&dlg));
         view->setReadOnly(true);
         const QString logText = androidDiagReadTail(stateDir_, 400);
         if (logText.contains(QStringLiteral("Crash trace")))

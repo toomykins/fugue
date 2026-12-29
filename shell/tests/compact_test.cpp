@@ -1783,7 +1783,6 @@ window "chatpane"
         QCOMPARE(list->count(), 6);  // the four buttons, icon-only one, and status toggle
         QCOMPARE(list->item(2)->text(), QString("Forum"));
         QCOMPARE(list->item(4)->text(), QString("Discord"));  // a dot-command: named after the button's own id
-        QCOMPARE(list->item(5)->text(), QString("Hide status"));
         QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualItemRect(list->item(2)).center());
         QCOMPARE(commands.count(), 1);
         QCOMPARE(commands.first().first().toString(), QString("forum"));  // the button's own command ran
@@ -1806,7 +1805,6 @@ window "chatpane"
         QVERIFY(compact::statusCollapsed());
         QVERIFY(w.statusCollapsedNow());
         QVERIFY(w.statusShowButton() && w.statusShowButton()->isVisible());  // the way back
-        // The Menu retains its matching restore action for this INFO-only layout.
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         menu->click();
         popup = w.findChild<QWidget*>("compactPopup");

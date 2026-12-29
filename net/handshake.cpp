@@ -1,5 +1,8 @@
 #include "net/handshake.h"
 
+#include <cstring>
+#include <ctime>
+
 namespace fugue::net {
 
 // Little-endian scalars, as the stock 516 client sends them.
@@ -14,6 +17,26 @@ Bytes encodeHandshake(const Handshake& h) {
     }
     putLe16(o, h.tail);
     return o;
+}
+
+void Handshake::setTimezone(float hours) {
+    uint32_t bits;
+    std::memcpy(&bits, &hours, sizeof bits);
+    extra2 = bits << 16;
+    tail = uint16_t(bits >> 16);
+}
+
+float utcOffsetHours() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{}, utc{};
+#ifdef _WIN32
+    if (localtime_s(&local, &now) || gmtime_s(&utc, &now)) return 0;
+#else
+    if (!localtime_r(&now, &local) || !gmtime_r(&now, &utc)) return 0;
+#endif
+    utc.tm_isdst = local.tm_isdst;
+    const std::time_t back = std::mktime(&utc);
+    return back == std::time_t(-1) ? 0 : float(std::difftime(now, back) / 3600);
 }
 
 // Base key = field3 + (field2 << 16) + proto (mod 2^32).

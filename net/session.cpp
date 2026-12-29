@@ -207,7 +207,7 @@ std::string Session::connectAndLogin() {
     if (seq0 == 0) seq0 = 1;
     hs.extended = true;
     hs.extra1 = (0x0694u << 16) | seq0;  // build 1684 rides extra1's high half
-    hs.tail = 0x4000;                    // the server also accepts 0xc0e0
+    hs.setTimezone(utcOffsetHours());
     Bytes body = encodeHandshake(hs);
     auto hf = encodeFrame(C2S::Handshake, body);
     if (!hf || !writeAll(*hf)) return "send handshake failed";
@@ -246,13 +246,14 @@ std::string Session::relogin() {
     hs.proto = 516;
     hs.field2 = 276;
     hs.field3 = rng()();
+    hs.setTimezone(utcOffsetHours());
     Bytes body;
     putLe32(body, hs.proto);
     putLe32(body, hs.field2);
     putLe32(body, hs.field3);
     putLe16(body, 0x0694);
-    putLe32(body, 0);
-    putLe16(body, 0x4000);
+    putLe32(body, hs.extra2);
+    putLe16(body, hs.tail);
     if (!sendFrame(C2S::Handshake, body)) return "send handshake failed";
     HandshakeReply hr;
     if (std::string e = readHandshakeReply(hs, hr); !e.empty()) return e;
