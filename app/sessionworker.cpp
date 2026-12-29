@@ -23,7 +23,6 @@
 #include "app/choicefetches.h"
 #include "app/defaultskin.h"
 #include "audio/player.h"
-#include <QCoreApplication>
 #include "audio/note.h"
 #include "model/browsing.h"
 #include "model/prompt.h"
@@ -146,7 +145,6 @@ void SessionWorker::run() {
         if (!sameConnection) s = std::make_unique<net::Session>(cfg_, log);
         const auto started = std::chrono::steady_clock::now();
         net::SessionEnding e = runSession(*s, first, sameConnection);
-
         if (live_)
             for (const auto& name : live_->clearRuntimeBrowsers()) {
                 openPopups_.erase(name);
@@ -170,7 +168,7 @@ void SessionWorker::run() {
                 cfg_.host = host;
                 cfg_.port = port;
                 std::lock_guard<std::mutex> g(verbsMu_);
-                verbSnap_.reset();
+                verbSnap_.reset();  // the old world's verbs, until the new world's Verb entries
                 emit worldAddress(QString::fromStdString(host), port);
             }
         }
@@ -192,9 +190,11 @@ void SessionWorker::run() {
 }
 
 void SessionWorker::noteSessionEnd(const std::string& line) {
-    if (line == "started")
+#ifdef Q_OS_ANDROID
+    if (line == "started") {
         std::fprintf(stderr, "[session] started\n");
-    else
+    } else
+#endif
         std::fprintf(stderr, "[session] ended %s\n", line.c_str());
     if (sessionLog_.empty()) return;
     std::error_code ec;
@@ -209,11 +209,12 @@ void SessionWorker::noteSessionEnd(const std::string& line) {
 }
 
 net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool afterReboot) {
+#ifdef Q_OS_ANDROID
     // A run the system kills (swiping the app away, the low-memory killer) never reaches the line that ends it: log the
     // start too, so session.log shows that it ran.
     noteSessionEnd("started");
+#endif
     ++mapSession_;
-    ++sessionGen_;
     ++mapMenuToken_;
     struct MapChoice {
         model::HitTarget hit;
@@ -1350,8 +1351,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                 bytes = QByteArray(reinterpret_cast<const char*>(data.data()), qsizetype(data.size()));
                 return true;
             };
-            const bool paceWanted = mapPace.wanted(mapInputs, renderNs, mapMailbox_ && mapMailbox_->inFlight());
-            if (paceWanted) {
+            if (mapPace.wanted(mapInputs, renderNs, mapMailbox_ && mapMailbox_->inFlight())) {
                 auto map = turfMap.prepare(w, readMapResource, renderNs, false, entityMap.hudMargins());
                 // Admission domain is the tiles the presented source rectangle actually shows,
                 // which a glide can extend one tile beyond the eye-centred nominal view.
@@ -1395,9 +1395,8 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                     lastSprites = sprites;
                     if (mapMailbox_) {
                         if (mapMailbox_->publish(map.image, map.source, compositionStart, shell::MapMetrics::nowNs(),
-                                                 map.geometry, sprites)) {
+                                                 map.geometry, sprites))
                             emit mapFrameAvailable();
-                        }
                         if (atomTrace) {
                             ++diagnosticMapPublication;
                             diagnosticPublishedSprites = 0;
@@ -1442,9 +1441,8 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                     if (changed) {
                         state->last = frame;
                         if (route.mailbox->publish(frame.terrain.image, frame.terrain.source, namedStart, namedEnd,
-                                                   frame.terrain.geometry, frame.sprites)) {
+                                                   frame.terrain.geometry, frame.sprites))
                             emit mapFrameAvailable();
-                        }
                     }
                 }
             std::erase_if(namedScenes, [&](const auto& entry) { return !activeMaps.count(entry.first); });

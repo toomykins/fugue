@@ -81,8 +81,6 @@
 #include "pager/target.h"
 #include "pager/worldlink.h"
 #include "pager/redact.h"
-#include <QElapsedTimer>
-#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -662,42 +660,24 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         std::fprintf(stderr, "[app] skin loaded (from world): %d controls\n%s", win.controlCount(),
                      win.describe().toUtf8().constData());
     });
-    QObject::connect(&worker, &SessionWorker::chatLines, &win, [&](const QStringList& html) {
-        win.appendChat(html);
-    });
-    // INFO control: tab, row and verb clicks are posted to the session thread.
-    QObject::connect(&worker, &SessionWorker::statView, &win, [&](const fugue::shell::StatView& v) {
-        win.setStatView(v);
-    });
-    QObject::connect(&worker, &SessionWorker::mapViewSize, &win, [&](int columns, int rows) {
-        win.setMapViewSize(columns, rows);
-    });
-    QObject::connect(&worker, &SessionWorker::hoverName, &win, [&](const QString& name) {
-        win.setHoverName(name);
-    });
-    QObject::connect(&worker, &SessionWorker::mapFrameAvailable, &win, &fugue::shell::SkinWindow::mapFrameAvailable);
 #else
     QObject::connect(&worker, &SessionWorker::skinLoaded, &win, [&] {
         fugue::shell::worldSkinLoaded(win, filt, skinSized);
         std::fprintf(stderr, "[app] skin loaded (from world): %d controls\n%s", win.controlCount(),
                      win.describe().toUtf8().constData());
     });
+#endif
     QObject::connect(&worker, &SessionWorker::chatLines, &win, &fugue::shell::SkinWindow::appendChat);
     // INFO control: tab, row and verb clicks are posted to the session thread.
     QObject::connect(&worker, &SessionWorker::statView, &win, &fugue::shell::SkinWindow::setStatView);
     QObject::connect(&worker, &SessionWorker::mapViewSize, &win, &fugue::shell::SkinWindow::setMapViewSize);
     QObject::connect(&worker, &SessionWorker::hoverName, &win, &fugue::shell::SkinWindow::setHoverName);
     QObject::connect(&worker, &SessionWorker::mapFrameAvailable, &win, &fugue::shell::SkinWindow::mapFrameAvailable);
-#endif
     QObject::connect(&win, &fugue::shell::SkinWindow::mapPointer, &win,
                      [&](const fugue::shell::MapPointer& p) { worker.postMapPointer(p); });
     QObject::connect(&win, &fugue::shell::SkinWindow::mapMenuPicked, &win,
                      [&](quint64 token, int index) { worker.postMapMenuPick(token, index); });
-#ifdef Q_OS_ANDROID
     QObject::connect(&worker, &SessionWorker::mapMenuReady, &win, &fugue::shell::SkinWindow::showMapMenu);
-#else
-    QObject::connect(&worker, &SessionWorker::mapMenuReady, &win, &fugue::shell::SkinWindow::showMapMenu);
-#endif
 #ifdef FUGUE_RELEASE
     const QString autoPick;  // test hook, compiled out of release builds
 #else
@@ -768,11 +748,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         win.setWorldName(name);
     });
     // Window icon: the world's, else Fugue's (skin/winicon.h).
-#ifdef Q_OS_ANDROID
     QObject::connect(&worker, &SessionWorker::windowIcon, &win, &fugue::shell::SkinWindow::setSkinIcon);
-#else
-    QObject::connect(&worker, &SessionWorker::windowIcon, &win, &fugue::shell::SkinWindow::setSkinIcon);
-#endif
     win.setSpaceCompleter([&](const QString& line, QString& out) { return worker.spaceCompletion(line, out); });
     QObject::connect(&win, &fugue::shell::SkinWindow::commandEntered, &win, [&](const QString& t) {
         std::fprintf(stderr, "[app] INPUT \"%s\"\n", t.toUtf8().constData());
@@ -790,7 +766,9 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
                          .constData());
         worker.postTopic(QString::fromUtf8(u.toEncoded()));  // raw encoding: toString() would decode %20 and friends
     });
-    // A link() the world pushes joins in this window; a clicked one opens a second desktop client.
+    // A link() the world pushes joins the target in this window (SessionWorker). A clicked one opens a second client, as
+    // stock DreamSeeker does; a page can click without the player, so one window opens at most one more, and that one
+    // opens none.
     const std::string argv0 = argv[0];
     gLinkSpawned = qEnvironmentVariableIsSet("FUGUE_LINK_CLIENT");
     auto followWorld = [&](const QString& url) {
@@ -820,13 +798,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     };
     // The player's per-server macro list follows the window to a linked server, and stays across a link to the same one.
     fugue::shell::ServerKey serverKey(QString::fromStdString(cfg.host), cfg.port);
-#ifdef Q_OS_ANDROID
-    QObject::connect(&worker, &SessionWorker::worldAddress, &win, [&](const QString& host, quint16 port) {
-        serverKey.moved(host, port);
-    });
-#else
     QObject::connect(&worker, &SessionWorker::worldAddress, &serverKey, &fugue::shell::ServerKey::moved);
-#endif
     // window.hubStorage is kept per server too, under the web storage the cache clear wipes.
     auto hubStorePath = [&](const std::string& host, int port) {
         return QString::fromStdString(macroDir + "/web/hub/" + fugue::skin::worldKeyFor(host, port) + ".json");
@@ -836,7 +808,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         win.browseHost()->setHubStorePath(hubStorePath(host.toStdString(), port));
         // The status pane's remembered state is per server: a hop to another server takes that server's.
         fugue::shell::compact::setServer(QString::fromStdString(fugue::skin::worldKeyFor(host.toStdString(), port)));
-        win.compactServerChanged();
+        if (win.compactActive()) win.compactServerChanged();
         gameMacrosPath = fugue::skin::userMacrosPath(macroDir, fugue::skin::worldKeyFor(host.toStdString(), port));
         userGame = fugue::skin::loadUserMacros(gameMacrosPath);
         filt.setUserMacros(userGame, userGlobal);

@@ -41,8 +41,6 @@ public:
     // FUGUE_RECORD_DIR's recorder (model/recorder.h), or null. Its markers may be written from any thread.
     fugue::model::Recorder* recorder() const { return rec_.get(); }
     void requestStop() { stop_ = true; }
-    // Counts sessions started (every connect, reconnect and join); a page's content is stamped with it.
-    uint64_t sessionGeneration() const { return sessionGen_; }
     // Ends the current session and connects again (DreamSeeker's .reconnect, Client > Reconnect). Thread-safe.
     void requestReconnect() { reconnect_ = true; }
     // The live skin the wire's skin / winset / winget traffic drives (shared with the GUI's SkinWindow). Call before
@@ -196,7 +194,6 @@ private:
     std::shared_ptr<fugue::shell::MapRoutes> mapRoutes_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> reconnect_{false};
-    std::atomic<uint64_t> sessionGen_{0};
     std::string linkTarget_;            // host:port a link() asked to join; session thread only
     std::set<std::string> openPopups_;  // browse() popups open, carried into the next session; session thread only
     uint64_t mapSession_ = 0, mapMenuToken_ = 0;
