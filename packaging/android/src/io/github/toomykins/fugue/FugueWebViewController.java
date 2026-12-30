@@ -95,7 +95,9 @@ public final class FugueWebViewController {
             ready.await();  // timed out only as the view finished: the UI thread is done with it
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            state.set(CREATE_CANCELLED);
+            if (!state.compareAndSet(CREATE_PENDING, CREATE_CANCELLED) && result[0] != null) {
+                result[0].destroy();  // the view was finished just before the interrupt: nobody will use it
+            }
             Log.e(TAG, "create interrupted", e);
             return null;
         }
@@ -105,6 +107,7 @@ public final class FugueWebViewController {
         }
         return result[0];
     }
+
     public WebView getWebView() {
         return mWebView;
     }

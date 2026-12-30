@@ -9,6 +9,9 @@ if(ANDROID)
   # versionName is the project version; a test build appends a suffix (-DFUGUE_ANDROID_VERSION_SUFFIX=-port6). versionCode
   # grows with the project version: major*10000 + minor*100 + patch.
   set(FUGUE_ANDROID_VERSION_SUFFIX "" CACHE STRING "suffix of the Android versionName, empty for a release")
+  if(PROJECT_VERSION_MINOR GREATER 99 OR PROJECT_VERSION_PATCH GREATER 99)
+    message(FATAL_ERROR "fugue-android: versionCode packs major*10000 + minor*100 + patch; minor and patch must stay below 100")
+  endif()
   math(EXPR fugue_android_version_code "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
   target_compile_options(fugue-android PRIVATE -fno-omit-frame-pointer)
   target_link_libraries(fugue-android PRIVATE

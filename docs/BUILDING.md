@@ -289,7 +289,8 @@ ship in `assets/media/`. Without a vcpkg root, `-DFUGUE_OPENMPT=OFF` is always a
 The APK is ``build/android/app/android-build/fugue-android.apk``. Without further options this is a debug-deployment build,
 signed with the Android debug key (fine for your own device and for `adb install`). Delete
 `build/android/app/android-build` before packaging again if you changed Java or resource files. The version name is the
-project version; a test build can append a suffix with `-DFUGUE_ANDROID_VERSION_SUFFIX=-port6`.
+project version; a test build can append a suffix with `-DFUGUE_ANDROID_VERSION_SUFFIX=-port6`. The versionCode comes from the project version alone,
+so builds that differ only by suffix share a code and Android will not install one over another by code.
 
 **Release signing.** Add `-DCMAKE_BUILD_TYPE=Release -DFUGUE_RELEASE=ON -DQT_ANDROID_DEPLOYMENT_TYPE=Release
 -DQT_ANDROID_SIGN_APK=ON` to the configure line, and export your own keystore for the packaging step only:
