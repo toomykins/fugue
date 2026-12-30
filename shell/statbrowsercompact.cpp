@@ -316,7 +316,7 @@ R"JS(// ---- The tgui chat panel (NSV, Bee): its Stat tabs, its chat tabs and it
 // theme works. Every property forced this way is recorded and restored when compact mode goes off.
 var panelStyle = null, markedStack = null, markedDrag = null, markedChat = null;
 var forced = [], labelTextNode = null, labelText = null, pendingDiag = '', lastDiag = '', diagTimer = null;
-var applies = 0, diags = 0, palette = null, themeObserver = null, themeScheduled = false;
+var applies = 0, diags = 0, probed = false, palette = null, themeObserver = null, themeScheduled = false;
 var chatBtn = null, restoreBtn = null, chatTextNode = null, chatText = null;
 function ensureStyle() {
   if (panelStyle && panelStyle.parentNode && document.documentElement.contains(panelStyle)) return;
@@ -705,7 +705,7 @@ window.__fugueCompactOpenStatusList = function () {
   return !!overlay;
 };
 window.__fugueCompactTabsState = function () { return { on: ON, installed: !!container, label: label ? label.textContent : '', toggle: !!toggle && toggle.style.display !== 'none', nativeOwner: nativeOwner, nativeOwnerWanted: nativeOwnerWanted }; };
-window.__fugueCompactStats = function () { return { applies: applies, diags: diags }; };
+window.__fugueCompactStats = function () { return { applies: applies, diags: diags, probed: probed }; };
 // Tabs are often created after load: watch the document until a strip shows up, then the strip itself.
 function start() {
   apply();
@@ -715,6 +715,7 @@ function start() {
   // Last probe. A page that is still not a recognised statbrowser is not going to become one: stop watching it.
   setTimeout(function () {
     apply();
+    probed = true;
     // A tgui chat panel mounts its Stat strip only after the first stat payload (slow servers take many seconds): keep the
     // (debounced, cheap) observer on such a page; every other unrecognised page stops being watched.
     var tguiPanel = !!document.getElementById('react-root') && !!document.querySelector('[class*="Chat"], .Pane');

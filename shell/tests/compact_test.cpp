@@ -600,6 +600,12 @@ window.removeTab=function(name){ var e=document.getElementById(name); if(e) menu
         if (!QTest::qWaitFor([&] { return !loaded.isEmpty(); }, 15000)) QTest::qFail("page did not load", __FILE__, __LINE__);
         return pane;
     }
+    // The page script has run its last probe: what it left alone it will leave alone, so an absence checked after this
+    // is not one that only passes because the script had not looked yet.
+    static void waitProbed(BrowserPane* pane) {
+        if (!QTest::qWaitFor([&] { return eval(pane, "window.__fugueCompactStats && window.__fugueCompactStats().probed").toBool(); }, 15000))
+            QTest::qFail("the page script never finished probing", __FILE__, __LINE__);
+    }
     void statbrowserTabsCollapseIntoADropdown() {
         QWidget host;
         host.resize(380, 320);
@@ -696,7 +702,7 @@ tab_change('Status');
                                      "<div id=nav><span class=t>Alpha</span><span class=t>Beta</span></div>"
                                      "<ul><li>this is a long list item that is not a short label at all</li><li>another long list item here, not a tab</li><li>and a third one that is far too long for a tab</li></ul></body></html>");
         eval(pane, statTabsCompactScript(true));
-        QTest::qWait(900);
+        waitProbed(pane);
         QVERIFY(!eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool());
         QCOMPARE(eval(pane, "getComputedStyle(document.getElementById('nav')).display").toString(), QString("block"));
         delete pane;
@@ -709,7 +715,7 @@ tab_change('Status');
         auto* pane = loadPage(&host, html);
         const QString before = eval(pane, "document.documentElement.outerHTML").toString();
         eval(pane, statTabsCompactScript(true));
-        QTest::qWait(2000);  // past the last probe
+        waitProbed(pane);
         QCOMPARE(eval(pane, "document.documentElement.outerHTML").toString(), before);
         QVERIFY(!eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool());
         delete pane;
@@ -982,14 +988,23 @@ function mk(n){ var b=document.createElement('div'); b.className='Button Button-
         pane->setGeometry(0, 0, 380, 420);
         eval(pane, statTabsCompactScript(true));
         QTRY_VERIFY_WITH_TIMEOUT(eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool(), 8000);
-        QTest::qWait(500);  // the install's own mutations are delivered first
-        const int a0 = eval(pane, "window.__fugueCompactStats().applies").toInt();
-        const int d0 = eval(pane, "window.__fugueCompactStats().diags").toInt();
+        waitProbed(pane);
+        auto counts = [&] { return eval(pane, "window.__fugueCompactStats().applies + ',' + window.__fugueCompactStats().diags").toString(); };
+        // Quiescent: neither counter moved for longer than the diag throttle (3 s). The install's own mutations are done.
+        QString last = counts();
+        QElapsedTimer still;
+        still.start();
+        QVERIFY(QTest::qWaitFor([&] {
+            const QString now = counts();
+            if (now != last) {
+                last = now;
+                still.restart();
+            }
+            return still.elapsed() > 3500;
+        }, 30000));
+        // A page left alone makes no further apply or diag: nothing of ours feeds back into the page.
         QTest::qWait(3000);
-        const int a = eval(pane, "window.__fugueCompactStats().applies").toInt() - a0;
-        const int d = eval(pane, "window.__fugueCompactStats().diags").toInt() - d0;
-        QVERIFY2(a <= 3, qPrintable(QString("applies in 3 s: %1").arg(a)));
-        QVERIFY2(d <= 2, qPrintable(QString("diags in 3 s: %1").arg(d)));
+        QCOMPARE(counts(), last);
         delete pane;
     }
     // The page's own inline styles are not ours to strip: a React-set height on the chat survives the keepPanel passes.
@@ -1002,7 +1017,7 @@ function mk(n){ var b=document.createElement('div'); b.className='Button Button-
         eval(pane, statTabsCompactScript(true));
         QTRY_VERIFY_WITH_TIMEOUT(eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool(), 8000);
         eval(pane, "document.getElementById('chatstack').style.height='123px'");
-        QTest::qWait(2500);  // several keepPanel ticks
+        waitProbed(pane);  // the probes and keepPanel passes have run
         QCOMPARE(eval(pane, "document.getElementById('chatstack').style.height").toString(), QString("123px"));
         delete pane;
     }
@@ -1111,7 +1126,7 @@ function mk(n){ var b=document.createElement('div'); b.className='Button Button-
         auto* pane = loadPage(&host, html);
         pane->setGeometry(0, 0, 380, 420);
         eval(pane, statTabsCompactScript(true, false, false));
-        QTest::qWait(2500);
+        waitProbed(pane);
         QVERIFY(!eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool());
         QTRY_VERIFY_WITH_TIMEOUT(eval(pane, "!!document.getElementById('fugue-compact-tabs')").toBool(), 10000);
         delete pane;

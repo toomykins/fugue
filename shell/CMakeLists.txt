@@ -316,6 +316,10 @@ if(TARGET browse_test)
 endif()
 fugue_shell_test(shell_recipefiler recipefiler_test)  # browse_rsc runtime icons (DDMI recipes) filed for pages as PNG
 fugue_shell_test(shell_compact  compact_test)     # compact mobile skin: when it is on, button rows, status pane, stat dropdown, statbrowser script
+if(TARGET compact_test)
+  # Loads WebEngine pages, like shell_browse: portable, outside the fast tier, and not beside other WebEngine suites.
+  set_tests_properties(shell_compact PROPERTIES LABELS portable RUN_SERIAL TRUE TIMEOUT 300)
+endif()
 fugue_shell_test(shell_prompt   prompt_test)      # alert()/input() PromptHost, the INFO control's StatPanelWidget, paste in every key-taking widget
 if(TARGET prompt_test AND NOT WIN32 AND NOT APPLE)
   target_compile_definitions(prompt_test PRIVATE FUGUE_TEST_X11_PRIMARY_SELECTION=1)
