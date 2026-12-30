@@ -14,7 +14,7 @@ using Digest16 = std::array<uint8_t, 16>;
 uint32_t computerId(const Digest16& d);
 
 // Per-install digest: the first i >= 0 whose MD5("fugue-cid-v1:install:" + sid + ":" + decimal(i)) gives
-// computer_id % 1000 == 523.
+// computer_id % 1000 == 523 and does not end in a zero byte: DreamDaemon refuses a guest whose digest does.
 Digest16 digestForInstall(const std::string& sid);
 
 // Build the 47-byte credential: scaffold[0:16] | window[16:20] | 0x7f | digest[21:37] |

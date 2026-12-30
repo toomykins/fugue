@@ -43,16 +43,16 @@ uint32_t cidFromDigest(ByteSpan d) {
 }
 bool isFugueCid(uint32_t cid) { return cid % 1000 == 523; }
 
-static std::optional<Bytes> searchDigest(const std::string& domain, const std::string& seed) {
+static std::optional<Bytes> searchDigest(const std::string& domain, const std::string& seed, bool guest) {
     for (int i = 0; i < 10000000; i++) {
         auto sum = net::md5(domain + seed + ":" + std::to_string(i));
-        if (isFugueCid(cidFromDigest(sum))) return Bytes(sum.begin(), sum.end());
+        if (isFugueCid(cidFromDigest(sum)) && !(guest && sum.back() == 0)) return Bytes(sum.begin(), sum.end());
     }
     return std::nullopt;
 }
-std::optional<Bytes> digestForCkey(std::string_view key) { return searchDigest("fugue-cid-v1:key:", ckey(key)); }
+std::optional<Bytes> digestForCkey(std::string_view key) { return searchDigest("fugue-cid-v1:key:", ckey(key), false); }
 std::optional<Bytes> digestForInstall(std::string_view sid) {
-    return searchDigest("fugue-cid-v1:install:", std::string(sid));
+    return searchDigest("fugue-cid-v1:install:", std::string(sid), true);
 }
 
 std::optional<Bytes> watermarkedInstallBlock(ByteSpan installBlock, std::string_view key, std::string* err) {
