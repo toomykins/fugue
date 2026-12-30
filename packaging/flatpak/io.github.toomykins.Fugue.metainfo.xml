@@ -49,6 +49,11 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.6.1" date="2026-12-30">
+      <description>
+        <p>Fixes a bug that prevented some players from joining servers as guests. Account logins are unchanged.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-29">
       <description>
         <p>Gamepads work: the left stick and d-pad walk, the right stick zooms, A, B and X click the middle of the map,

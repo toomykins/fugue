@@ -25,7 +25,7 @@ uint32_t computerId(const Digest16& d) {
 Digest16 digestForInstall(const std::string& sid) {
     for (uint32_t i = 0;; i++) {
         Digest16 d = md5("fugue-cid-v1:install:" + sid + ":" + std::to_string(i));
-        if (computerId(d) % 1000 == 523) return d;
+        if (computerId(d) % 1000 == 523 && d.back() != 0) return d;
     }
 }
 
