@@ -1480,6 +1480,8 @@ window "chatpane"
         const int collapsedRowBottom = status->geometry().bottom() + 1;
         QCOMPARE(chat->geometry().top(), collapsedRowBottom);
         w.resize(900, 400);
+        QTRY_COMPARE_WITH_TIMEOUT(w.size(), QSize(900, 400), 5000);  // the platform has applied it
+        QCoreApplication::processEvents();
         w.syncFromLive();
         QCOMPARE(text->height(), nativeRowHeight);
         QCOMPARE(infoMode->height(), nativeRowHeight);
@@ -1500,9 +1502,13 @@ window "chatpane"
         QVERIFY(w.live()->setSplitter("main.mainvsplit", 50));
         w.syncFromLive();
         w.resize(400, 800);  // orientation-shaped resize: keep the chat above the live footer
+        QTRY_COMPARE_WITH_TIMEOUT(w.size(), QSize(400, 800), 5000);  // the platform has applied it
+        QCoreApplication::processEvents();
         w.syncFromLive();
         assertChatAboveFooter();
         w.resize(834, 375);  // return to the original layout before verifying expanded geometry
+        QTRY_COMPARE_WITH_TIMEOUT(w.size(), QSize(834, 375), 5000);  // the platform has applied it
+        QCoreApplication::processEvents();
         w.syncFromLive();
         checkToolbarCentered(true, false);
         assertChatAboveFooter();
