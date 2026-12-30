@@ -283,12 +283,8 @@ void addJson(canon::Object& o, const ObjectArrays& a) {
           }));
     o.set("particles", records(a.particles, [](canon::Object& r, const A::Particles& p) {
               std::vector<canon::Json> gens;
-              // An index loop, not a range-for: MSVC 14.30 (VS 2022 17.0) fails to parse a range-for whose
-              // element type is a nested alias inside a lambda. The source is otherwise unchanged.
-              for (std::size_t gi = 0; gi < p.gens.size(); ++gi) {
-                  const A::ParticleGen& g = p.gens[gi];
+              for (const A::ParticleGen& g : p.gens)
                   gens.push_back(canon::Object().u("key", g.key).u("type", g.type).bytes("payload", g.payload).build());
-              }
               r.u("particleID", p.particleID).bytes("fixed", p.fixed).set("gens", canon::array(gens));
           }));
     o.u("tail", a.tail).boolean("hasTail", a.hasTail);

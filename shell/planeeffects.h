@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#if defined(_LIBCPP_VERSION)
+#if defined(__ANDROID__)
 #include <compare>
 #endif
 #include <vector>
@@ -37,7 +37,7 @@ struct PlaneFilter {
     std::shared_ptr<const QImage> image;
     ColorMatrix material = identityColor;
     bool operator==(const PlaneFilter&) const = default;
-#if defined(_LIBCPP_VERSION)
+#if defined(__ANDROID__)
     // Explicit lexicographic order in member order. libc++ (NDK r26) lacks a three-way comparison for std::array,
     // which makes the defaulted operator<=> implicitly deleted there.
     std::partial_ordering operator<=>(const PlaneFilter& o) const {
