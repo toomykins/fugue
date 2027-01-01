@@ -47,7 +47,7 @@ constexpr const char* kHelper =
     "case \"$1\" in\n"
     "--join) echo \"$2\" >> \"$HOME/joins\"; while [ -e \"$HOME/wait\" ]; do sleep 0.05; done; code=$(cat "
     "\"$HOME/exit\" 2>/dev/null || echo 0)\n"
-    "  a=\"$4/ss14-account\"; [ $code = 13 ] && [ -e \"$a\" ] && sed -i '4s/.*/2020-01-01T00:00:00Z/' \"$a\"\n"
+    "  a=\"$4/ss14-account\"; [ $code = 13 ] && [ -e \"$a\" ] && sed -i.old '4s/.*/2020-01-01T00:00:00Z/' \"$a\"\n"
     "  [ $code = crash ] && kill -PIPE $$; exit $code ;;\n"
     "sign-out) [ -e \"$HOME/slow\" ] && sleep 0.4; rm -f \"$3/ss14-account\"; [ -e \"$HOME/slow\" ] && sleep 0.4\n"
     "  [ -e \"$HOME/down\" ] && { echo 'fugue_opendream: cannot reach 127.0.0.1'; exit 1; }; exit 0 ;;\n"
@@ -66,7 +66,7 @@ constexpr const char* kHelper =
 constexpr const char* kGame =
     "#!/bin/sh\necho byond >> \"$HOME/joins\"\nexit \"$(cat \"$HOME/exit\" 2>/dev/null || echo 0)\"\n";
 
-#ifndef _WIN32
+#ifndef WIN32
 // The window with its accounts, and joins as app/launcher.cpp runs them.
 struct Launcher {
     PagerWindow window;
@@ -188,7 +188,7 @@ struct Launcher {
 
 class PagerSignInDialog : public QObject {
     Q_OBJECT
-#ifndef _WIN32
+#ifndef WIN32
     std::unique_ptr<QTemporaryDir> home_;
 
     QString at(const QString& rel) const { return home_->path() + "/" + rel; }

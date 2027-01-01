@@ -123,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           (& ./tools/msvc-env.ps1 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $_.Value, "Process") }
-          cmake --build build --parallel 2
+          cmake --build build --parallel 2 -- -k 0   # every error in one run
       - name: Test
         id: tests
         shell: pwsh

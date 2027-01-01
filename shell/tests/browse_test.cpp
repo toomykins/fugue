@@ -353,7 +353,7 @@ private slots:
         R* u3 = fire("missing3.png");  // a third unknown name: not held
         QVERIFY(QTest::qWaitFor([&] { return u3->ms >= 0; }, 3000));
         QCOMPARE(status(u3), 404);
-        QVERIFY2(u3->ms < 300, qPrintable(QString::number(u3->ms)));
+        QVERIFY(u1->ms < 0 && u2->ms < 0);  // answered while the others were held
         st->declare("a.css", 10);
         st->declare("b.css", 11);
         st->declare("c.css", 12);

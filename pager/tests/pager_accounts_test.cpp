@@ -240,7 +240,7 @@ private slots:
         }
     }
 
-#ifndef _WIN32
+#ifndef WIN32
     // The exit code alone says that a code is asked for, and why.
     void theExitCodeAsksForTheCode_data() {
         QTest::addColumn<int>("exit");
@@ -301,7 +301,9 @@ private slots:
         asked = 0;
         QCOMPARE(runAccountCommand(c, {}, right), 0);
         QCOMPARE(asked, 0);
-        QVERIFY(!get("args").contains("pw") && !get("args").contains("123") && !get("args").contains("000"));
+        const QByteArray args =
+            get("args").replace(home_->path().toUtf8(), "");  // its name can have any of these in it
+        QVERIFY(!args.contains("pw") && !args.contains("123") && !args.contains("000"));
         QVERIFY(get("env").contains("HOME=") && !get("env").contains("FUGUE_SS14_PASSWORD") &&
                 !get("env").contains("FUGUE_SS14_CODE"));
         QVERIFY(!QFile::exists(at(".fugue/pager.json")));  // that file is BYOND's
