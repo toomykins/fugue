@@ -43,6 +43,8 @@ public:
     int64_t nextChangeNs() const { return nextChangeNs_; }
     // After prepare(): work was left for a later preparation (a deferred template, frame, recipe or decode).
     bool incomplete() const { return incomplete_ || icons_.unfinished(); }
+    // Read large icon sheets on another thread; what wears one is drawn by a later preparation (IconCache).
+    void setBackgroundDecoding(bool on) { icons_.setBackground(on); }
 
 private:
     const QString mapName_;  // immutable scope; caches/instances never cross MAPs
@@ -52,7 +54,7 @@ private:
         proto::Appearance source;
         std::string state;
         uint32_t icon = UINT32_MAX, layerBits = 0;
-        uint64_t checked = 0, revision = 0;
+        uint64_t checked = 0, revision = 0, definition = 0;  // definition: as model::Appearance
         bool present = false, valid = false;
     };
     struct Resource {

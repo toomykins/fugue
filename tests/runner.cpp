@@ -1,4 +1,5 @@
 #include <QtCore/QByteArray>
+#include <QtCore/QCoreApplication>
 #include <QtCore/QMetaMethod>
 #include <QtCore/QObject>
 #include <QtCore/qtenvironmentvariables.h>
@@ -85,6 +86,11 @@ int main(int argc, char** argv) {
     // debugger instead of CTest's capture pipe (including failures and skips).
     qputenv("QT_FORCE_STDERR_LOGGING", "1");
 #endif
+#ifdef Q_OS_LINUX
+    // The desktop's portal, reached over the session bus, shows file dialogs and opens links whatever DISPLAY says.
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "disabled:");
+#endif
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     fugue::shell::settleGpuBackend();  // an entry names its backend; a run by hand gets the platform's
     // FUGUE_GPU_SOFTWARE=1 asks for a software adapter in every suite (the off-screen GPU comparisons read it too). The
     // application names its software device in FUGUE_GPU_BACKEND instead (d3d11-warp, shell/gpubackend.h).

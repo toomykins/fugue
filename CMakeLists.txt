@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(fugue_qt VERSION 0.6.1 LANGUAGES CXX)
+project(fugue_qt VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -116,6 +116,7 @@ endif()
 add_subdirectory(net)
 add_subdirectory(proto)
 add_subdirectory(tools)
+add_subdirectory(opendream)   # sets FUGUE_HAVE_OPENDREAM; before pager/, which asks
 foreach(m model skin render audio account pager)
   if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${m}/CMakeLists.txt)
     add_subdirectory(${m})

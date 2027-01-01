@@ -109,6 +109,8 @@ const EntityMap::Appearance& EntityMap::AppearanceLookup::operator()(uint32_t id
         return cached;
     }
     const auto& ap = found->second;
+    if (cached.present && ap.definition && cached.definition == ap.definition) return cached;
+    cached.definition = ap.definition;
     bool decode = !cached.present;
     if (decode || cached.source != ap.fields) {
         // The icon, its state and the layer are read from the cache entry, not decoded: a change of those alone
@@ -951,8 +953,9 @@ EntityMap::Template EntityMap::TemplateBuilder::construct(const TemplateRequest&
                 if (image && !image->isNull() && !capturedByMaster) {
                     const QSize size(std::max(1, int(std::lround(image->width() * ap.scaleX))),
                                      std::max(1, int(std::lround(image->height() * ap.scaleY))));
-                    const QPoint top = at + QPoint((image->width() - size.width()) / 2,
-                                                   tile_ - image->height() + (image->height() - size.height()) / 2);
+                    const QPoint top = at + ap.iconShift +
+                                       QPoint((image->width() - size.width()) / 2,
+                                              tile_ - image->height() + (image->height() - size.height()) / 2);
                     Part part{std::move(image), top, plane, layer, tint};
                     part.color = material;
                     part.blend = blend;
@@ -964,7 +967,7 @@ EntityMap::Template EntityMap::TemplateBuilder::construct(const TemplateRequest&
                     part.smooth = !nearest && part.size != part.image->size();
                     if (ap.affine || rootTree || inheritsTransform) {
                         next.affine = true;
-                        part.position = at + QPoint(0, tile_ - part.image->height());
+                        part.position = at + ap.iconShift + QPoint(0, tile_ - part.image->height());
                         part.size = part.image->size();  // the matrix carries any scale
                         // Stock ordinary descendants retain additive pixel offsets and
                         // their OWN center/bottom anchor, including nested unequal icons.
@@ -1388,7 +1391,7 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             const bool hud = w.imageHudCurrent(id);
             if (hud) {
                 const auto& owner = appearance(w.hudAppid.at(im.target));
-                if (!owner.screenTarget || owner.screenTarget->map != mapName_) continue;
+                if (!owner.screenTarget || !owner.screenTarget->on(mapName_)) continue;
             } else if (!mapName_.isEmpty())
                 continue;
             if (hud) hudImages[im.target].push_back(id);
@@ -1441,10 +1444,16 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
     auto atomTarget = [&](const QString& name) {
         if (!atomTargets) {
             atomTargets.emplace();
-            for (const auto& [key, atom] : w.atoms) {
-                const auto& ap = appearance(atom.appid);
+            const auto& worn = w.atomIndex().uses.n;
+            const auto one = [&](uint32_t appid) {
+                const auto& ap = appearance(appid);
                 if (ap.present && !ap.master && !ap.renderTarget.isEmpty()) atomTargets->insert(ap.renderTarget);
-            }
+            };
+            if (w.layer2Indexed) {
+                for (uint32_t appid : w.targetAppids)
+                    if (worn.count(appid)) one(appid);
+            } else
+                for (const auto& [appid, users] : worn) one(appid);
         }
         return atomTargets->count(name) != 0;
     };
@@ -2327,40 +2336,66 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             }
     }
     // The client keeps every atom, turf vis_contents and image it has been sent, on every level. Only those near the
-    // view may use the frame's candidate and visit budgets, or far ones starve visible turf vis_contents (vg's ZAS gas
-    // overlays) and the HUD, which are placed after them. 16 tiles of margin keep large icons and offsets.
+    // view are looked at, or a scene costs more the further the player has walked, and far ones use up the budgets of
+    // visible turf vis_contents (vg's ZAS gas overlays) and the HUD, which are placed after them. 16 tiles of margin keep
+    // large icons and offsets.
     const QRect nearView = g.region.adjusted(-16, -16, 16, 16);
     auto near = [&](bool hasPos, int x, int y, int z) {  // x, y one-based
         return hasPos && z == g.z && nearView.contains(x - 1, y - 1);
     };
-    if (mapName_.isEmpty())
-        for (const auto& [key, atom] : w.atoms) {
-            if (!budget || !candidates) break;
-            if (!near(atom.hasPos, atom.x, atom.y, atom.z) && !(trace_ && key == trace_->key)) continue;
+    if (mapName_.isEmpty()) {
+        const auto one = [&](uint32_t key, const model::Atom& atom) {
             if (!w.resync.freed.count(key) && !worldOverrides.count(key)) {
                 place(key, atom, WorldPlacement::Entity);
                 placeParticles(key, key, atom);
             } else
                 --candidates;
-        }
+        };
+        const auto& index = w.atomIndex();
+        const auto& cells = index.cells;
+        if (!index.kept) {
+            for (const auto& [key, atom] : w.atoms)
+                if (budget && candidates && near(atom.hasPos, atom.x, atom.y, atom.z)) one(key, atom);
+        } else
+            for (int x = nearView.left() + 1; x <= nearView.right() + 1; x++)
+                for (auto cell = cells.lower_bound({x, nearView.top() + 1, INT_MIN});
+                     cell != cells.end() && cell->first[0] == x && cell->first[1] <= nearView.bottom() + 1; ++cell) {
+                    if (cell->first[2] != g.z) continue;
+                    for (uint32_t key : cell->second) {
+                        if (!budget || !candidates) break;
+                        one(key, w.atoms.at(key));
+                    }
+                }
+        if (trace_ && budget && candidates)
+            if (const auto atom = w.atoms.find(trace_->key);
+                atom != w.atoms.end() && !near(atom->second.hasPos, atom->second.x, atom->second.y, atom->second.z))
+                one(atom->first, atom->second);
+    }
     if (trace_ && trace_->map.placement == TraceReason::NotVisited && (!budget || !candidates))
         trace_->map.placement = TraceReason::SceneWork;
     // One bounded forest walker for world/turf/image roots and each HUD
     // occurrence. It reserves every template/playback dependency before publishing.
     uint64_t visDiscovery = maxSceneVisits;
-    // What stands on each turf, built once per frame and only when a turf is a vis_contents member.
+    // What stands on each turf, looked up only when a turf is a vis_contents member.
     std::unordered_map<uint64_t, std::vector<uint32_t>> turfContents;
-    bool turfContentsReady = false;
     auto contentsOf = [&](uint64_t turf) -> const std::vector<uint32_t>* {
-        if (!turfContentsReady) {
-            turfContentsReady = true;
-            for (const auto& [key, atom] : w.atoms)
-                if (atom.hasPos && atom.x >= 1 && atom.y >= 1 && !w.resync.freed.count(key))
-                    turfContents[model::VisContents::turf(uint16_t(atom.x - 1), uint16_t(atom.y - 1), uint16_t(atom.z))]
-                        .push_back(key);
+        const auto [found, fresh] = turfContents.try_emplace(turf);
+        if (fresh) {
+            const std::array<int, 3> cell{int(turf & 0xffff) + 1, int(turf >> 16 & 0xffff) + 1,
+                                          int(turf >> 32 & 0xffff)};
+            const auto& index = w.atomIndex();
+            const auto& cells = index.cells;
+            if (!index.kept) {
+                for (const auto& [key, atom] : w.atoms)
+                    if (atom.hasPos && std::array<int, 3>{atom.x, atom.y, atom.z} == cell && !w.resync.freed.count(key))
+                        found->second.push_back(key);
+            } else if (const auto here = cells.find(cell); here != cells.end())
+                for (uint32_t key : here->second)
+                    if (!w.resync.freed.count(key)) found->second.push_back(key);
+            // Lowest id first: among equals the highest is drawn last, as on a turf seen directly.
+            std::sort(found->second.begin(), found->second.end());
         }
-        const auto found = turfContents.find(turf);
-        return found == turfContents.end() ? nullptr : &found->second;
+        return found->second.empty() ? nullptr : &found->second;
     };
     auto emitVis = [&](uint64_t holderKey, const model::Atom& root, const Appearance& rootAp, QPoint rootOrigin,
                        bool screen, uint32_t screenOrder, uint64_t repetition = 0) {
@@ -2415,6 +2450,8 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             std::string state;
         };
         const Look rootLook{root.dir ? root.dir : rootAp.dir ? rootAp.dir : 2, rootAp.icon, rootAp.state};
+        // A member that cannot be drawn is left out with what is under it, the others are drawn: a camera shows hundreds
+        // of things. Only the limits on the work leave out the whole forest (complete).
         // One member of a vis forest. Turf members draw the turf, then its contents and its own vis_contents, each by
         // its own layer (stock 516.1688, tests/data/vis-world sets a and d); the contents take no vis_flags.
         struct Child {
@@ -2443,10 +2480,8 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             Appearance sampled;
             bool composing = false;
             if (!c.turf && (!atom.chain.steps.empty() || atom.chain.rejected) &&
-                !sampler.sample(atom.chain, atom.appid, sampled, composing, false, true)) {
-                complete = false;
+                !sampler.sample(atom.chain, atom.appid, sampled, composing, false, true))
                 return;
-            }
             const auto& ap = composing ? sampled : appearance(atom.appid);
             const uint16_t flags = c.flags ? ap.visFlags : 0;
             const auto* contents = c.turf ? contentsOf(c.key) : nullptr;
@@ -2464,10 +2499,8 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             if (!ap.present || !ap.valid || atom.stepX || atom.stepY ||
                 !std::isfinite(std::bit_cast<float>(ap.layerBits)) ||
                 (children && (ap.keepApart || (ap.keepTogether && !joins))) || !ap.matrixValid || (flags & ~0xffu) ||
-                ((flags & 0x20) && (c.turf || (path.size() != 1 && !parentNamed)))) {
-                complete = false;
+                ((flags & 0x20) && (c.turf || (path.size() != 1 && !parentNamed))))
                 return;
-            }
             if (flags & 0x80) return;  // VIS_HIDE: neither the member nor anything under it
             VisInherit inherit{};
             if (flags & 0x1b)
@@ -2485,10 +2518,7 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                 return;
             }
             cost += shape->visits;
-            if (!shape->complete) {
-                complete = false;
-                return;
-            }
+            if (!shape->complete) return;
             if (ap.invisibility > seeInvisible_) return;
             const auto settled = w.appearances.find(atom.appid);
             const bool endpointPixels = !atom.chain.steps.empty() && settled != w.appearances.end() &&
@@ -2658,10 +2688,7 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                                                        uint16_t(flat / uint32_t(mx) % uint32_t(my)),
                                                        uint16_t(flat / (uint32_t(mx) * uint32_t(my)))};
                     const auto tile = w.tiles.find(cell);
-                    if (tile == w.tiles.end()) {
-                        complete = false;
-                        break;
-                    }
+                    if (tile == w.tiles.end()) continue;
                     auto& turf = turfAtoms.emplace_back();
                     turf.hasPos = true;
                     turf.x = cell[0] + 1;
@@ -2679,17 +2706,12 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
                            &turf, 0, turf.renderIdentity, true, true});
                     continue;
                 }
-                if (!model::VisContents::movable(member.reference)) {
-                    complete = false;
-                    break;
-                }
+                if (!model::VisContents::movable(member.reference)) continue;
                 const uint32_t child = model::VisContents::atom(member.reference);
                 const auto found = w.atoms.find(child);
                 if (found == w.atoms.end() || !member.childIdentity || w.resync.freed.count(child) ||
-                    found->second.renderIdentity != member.childIdentity) {
-                    complete = false;
-                    break;
-                }
+                    found->second.renderIdentity != member.childIdentity)
+                    continue;
                 visit(parent, origin, parentContext, look,
                       {child, list->second.identity, uint32_t(index), &found->second, child, member.childIdentity,
                        false, true});
@@ -2860,7 +2882,7 @@ MapSprites EntityMap::prepare(const model::World& w, const TurfMap::Frame& terra
             // Route before master selection, template expansion and attached images/
             // vis. Invalid coordinates may still select a LOCAL leaf master, but a
             // different MAP never may, even when its placement is unsupported.
-            if (!ap.screenTarget || ap.screenTarget->map != mapName_) continue;
+            if (!ap.screenTarget || !ap.screenTarget->on(mapName_)) continue;
             // A plane master without a screen_loc, or with one that is not coordinates, is no master: its plane draws as
             // if it were absent, with none of its filters, colour, alpha or overlays, and without a screen_loc no render
             // target (stock 516.1689, master-screen-loc-world; "bogus" is the only such text that was tried).

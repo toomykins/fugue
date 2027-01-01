@@ -1,4 +1,5 @@
 #include "model/prompt.h"
+#include "net/upload.h"
 #include "net/input.h"
 #include "net/textmacro.h"
 #include "proto/messages.h"
@@ -324,6 +325,11 @@ PromptReply PromptBook::answerInput(uint32_t id, const std::string& text) {
 }
 PromptReply PromptBook::resolvedInput(uint32_t id, uint8_t kind, uint32_t value) {
     return {C2S::Input, encodeInputValue(id, kind, value)};
+}
+PromptReply PromptBook::answerFile(uint32_t id, uint32_t ordinal) {
+    if (withdrawn(id, false)) return {};
+    retire(id, false);
+    return {C2S::Input, encodeInputValue(id, net::kFileValueKind, ordinal)};
 }
 PromptReply PromptBook::cancel(uint32_t id) {
     // Stock DreamSeeker cannot dismiss an alert() or a non-null input() (Prompt::cancellable), so nothing is sent for one.

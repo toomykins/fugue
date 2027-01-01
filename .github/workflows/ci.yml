@@ -16,7 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-            zlib1g-dev libjpeg-dev libopenmpt-dev libgl-dev libegl-dev libxkbcommon-dev \
+            zlib1g-dev libzstd-dev libssl-dev libsodium-dev libjpeg-dev libopenmpt-dev libgl-dev libegl-dev libxkbcommon-dev \
             libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
             libnss3 libasound2t64 libcups2 libxcomposite1 libxdamage1 libxrandr2 libxtst6 fonts-wine \
             xvfb libgl1-mesa-dri libglx-mesa0 libxcb-image0 libxcb-render-util0 libxcb-xinerama0 libxcb-xkb1
@@ -30,7 +30,7 @@ jobs:
           modules: 'qtwebengine qtwebchannel qtpositioning qtshadertools'
           cache: true
       - name: Configure
-        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUGUE_RELEASE=ON
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release -DFUGUE_RELEASE=ON -DFUGUE_OPENDREAM=ON
       - name: Build
         run: ninja -C build -j2
       - name: Test
@@ -123,7 +123,7 @@ jobs:
         shell: pwsh
         run: |
           (& ./tools/msvc-env.ps1 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $_.Value, "Process") }
-          cmake --build build --parallel 2
+          cmake --build build --parallel 2 -- -k 0   # every error in one run
       - name: Test
         id: tests
         shell: pwsh
@@ -189,7 +189,6 @@ jobs:
   # The AppImage bundles Qt 6.11 including WebEngine. It is built on the oldest runner image so the glibc it needs (2.35)
   # is old enough for every current distribution; the distribution's own Qt there (6.2) is too old, hence aqtinstall.
   appimage:
-    if: false   # off until the web sandbox tiers land
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -199,10 +198,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential g++-12 cmake ninja-build pkg-config curl file \
-            libjpeg-dev zlib1g-dev libopenmpt-dev libgl-dev libegl-dev libxkbcommon-dev libxkbcommon-x11-0 \
+            libjpeg-dev zlib1g-dev libzstd-dev libssl-dev libsodium-dev libopenmpt-dev libgl-dev libegl-dev libvulkan-dev libxkbcommon-dev libxkbcommon-x11-0 \
             libxcomposite-dev libxdamage-dev libxrandr-dev libxkbfile-dev libxtst-dev libxi-dev libxcursor-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-image0 libxcb-render-util0 libxcb-xinerama0 \
-            libxcb-xkb1 libwayland-client0 libwayland-cursor0 libwayland-egl1 libnss3 libasound2 libfontconfig1 libdbus-1-3 libcups2
+            libxcb-xkb1 libudev-dev libwayland-client0 libwayland-cursor0 libwayland-egl1 libnss3 libasound2 libfontconfig1 libdbus-1-3 libcups2
       - uses: jurplel/install-qt-action@a9c63c7c123f3069cff414e7e482d95dfa9d8125   # v4.4.1
         with:
           version: '6.11.3'
@@ -217,20 +216,20 @@ jobs:
           CXX: g++-12
         run: packaging/appimage/build.sh "$PWD/dist"
       - name: Smoke test in clean containers
-        # Containers have no user namespaces, so the AppImage's launch hook turns the web sandbox off and says so.
+        # With the web sandbox on. Chromium refuses it to root, and Docker's default profiles forbid user namespaces.
         run: |
           deb_libs="libgl1 libegl1 libopengl0 libgbm1 libdrm2 libfontconfig1 libfreetype6 libexpat1 libx11-6 libx11-xcb1 libxcb1 libwayland-client0 zlib1g fonts-dejavu-core"
           for image in ubuntu:22.04 ubuntu:24.04 debian:12 fedora:latest; do
             echo "::group::$image"
             case "$image" in
-              fedora*) setup='dnf install -y -q alsa-lib libdrm libglvnd-egl libglvnd-glx libglvnd-opengl mesa-libgbm expat fontconfig freetype libwayland-client libX11 libX11-xcb libxcb dejavu-sans-fonts' ;;
+              fedora*) setup='dnf install -y -q util-linux shadow-utils alsa-lib libdrm libglvnd-egl libglvnd-glx libglvnd-opengl mesa-libgbm expat fontconfig freetype libwayland-client libX11 libX11-xcb libxcb dejavu-sans-fonts' ;;
               *)       setup="apt-get update -qq && apt-get install -y -qq $deb_libs && { apt-get install -y -qq libasound2t64 || apt-get install -y -qq libasound2; }" ;;
             esac
-            docker run --rm -v "$PWD/dist:/dist:ro" -e DEBIAN_FRONTEND=noninteractive -e APPIMAGE_EXTRACT_AND_RUN=1 \
+            docker run --rm --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$PWD/dist:/dist:ro" -e DEBIAN_FRONTEND=noninteractive -e APPIMAGE_EXTRACT_AND_RUN=1 \
               -e QT_QPA_PLATFORM=offscreen -e QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu \
               "$image" sh -ec "$setup
-                /dist/Fugue-x86_64.AppImage --version
-                /dist/Fugue-x86_64.AppImage webcheck"
+                useradd -m player
+                su player -c '/dist/Fugue-x86_64.AppImage --version && /dist/Fugue-x86_64.AppImage webcheck'"
             echo "::endgroup::"
           done
       - uses: actions/upload-artifact@v4
@@ -243,14 +242,44 @@ jobs:
         with:
           files: dist/Fugue-x86_64.AppImage
 
+  # Ubuntu 24.04 forbids user namespaces to programs without an AppArmor profile of their own.
+  appimage-sandbox:
+    needs: appimage
+    runs-on: ubuntu-24.04
+    env:
+      QT_QPA_PLATFORM: offscreen
+      QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fugue-appimage
+      - name: Install what the AppImage expects of a desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libegl1 libopengl0 libgbm1 libfontconfig1 libasound2t64 fonts-dejavu-core
+          chmod +x Fugue-x86_64.AppImage
+      - name: Refuses to start pages without a sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          if ./Fugue-x86_64.AppImage webcheck >out 2>err; then cat out err; echo "started without a sandbox"; exit 1; fi
+          cat err
+          grep -q "does not let Fugue put web pages in a sandbox" err
+      - name: Runs them with the profile that it offers
+        run: |
+          profile=/etc/apparmor.d/io.github.toomykins.Fugue.AppImage
+          sed -n '/^abi /,$p' err | sudo tee "$profile"
+          sudo apparmor_parser -r "$profile"
+          ./Fugue-x86_64.AppImage webcheck
+
   flatpak:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
       options: --privileged
     steps:
       - uses: actions/checkout@v4
@@ -260,6 +289,7 @@ jobs:
           manifest-path: packaging/flatpak/io.github.toomykins.Fugue.yml
           cache-key: flatpak-builder-${{ github.sha }}
       - name: Attach the bundle to the release
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: fugue.flatpak

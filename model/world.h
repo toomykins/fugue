@@ -9,6 +9,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "model/particles.h"
@@ -97,7 +99,8 @@ struct IconStart {
 struct Appearance {
     proto::Appearance fields;
     uint64_t namedTick = 0;
-    uint64_t heldTick = 0;
+    uint64_t heldTick = 0;    // the last scan that found it held, once it no longer is (AppearanceGc)
+    uint64_t definition = 0;  // another number for every one received; 0 when hand-built
     // Root sight-blocking opacity: bit 0 of the packed flags (not icon alpha or density).
     bool opaque() const { return (fields.appearanceFlags & 1u) != 0; }
     // vars 0x02 carries luminosity 1..6 and a complete appearance without it has luminosity 0 (stock differential
@@ -114,7 +117,7 @@ struct Bounds {
     bool have = false;
     int maxX = 0, maxY = 0, view = 0, winW = 0, winH = 0, viewW = 0, viewH = 0;
     // Bounds u16[4..5]: eye-centred source-admission extent, smaller than the
-    // buffered map window. Verified with offscreen lamps and two client views.
+    // buffered map window.
     int lightW = 0, lightH = 0;
     // What the map shows: the view, or the world where it is smaller. The HUD is laid out on that and the map fitted
     // to it (stock 516.1689, a scratch probe: a 5x5 world under view 3 has "1,1" on its own corner).
@@ -235,6 +238,7 @@ struct World {
     // (Appearance). layer2Indexed false means a hand-built World, which is scanned instead.
     std::set<uint32_t> layer2Appids;
     bool layer2Indexed = false;
+    std::set<uint32_t> targetAppids;                             // those with a render_target, kept likewise
     std::map<std::array<uint16_t, 3>, uint32_t> tiles;           // cumulative map, key (x,y,z) 0-based wire
     std::map<std::array<uint16_t, 3>, IconStart> tileIconStart;  // per `tiles` cell
     // Local capture input fences appearance replacement, including A -> B -> A.
@@ -391,6 +395,51 @@ struct World {
         // with no back-link.
         std::set<uint32_t> freed;
     } resync;
+
+    // The tables above keep all the session has seen, so walking them costs more the longer it lasts. What follows is for
+    // the work that recurs all the time.
+    // How many records of a table name each appearance id. A hand-built table is counted when `total` does not match.
+    struct Uses {
+        std::unordered_map<uint32_t, uint32_t> n;
+        size_t total = 0;
+        void add(uint32_t appid) { n[appid]++, total++; }
+        void drop(uint32_t appid) {
+            if (auto it = n.find(appid); it != n.end() && (total--, --it->second == 0)) n.erase(it);
+        }
+    };
+    mutable Uses tileUses, refBindUses;
+    struct AtomIndex {
+        bool kept = false;                             // by a Session; else the World is hand-built
+        std::unordered_set<uint32_t> dirty;            // the keys touched since the index was brought up to date
+        std::unordered_map<uint32_t, uint32_t> looks;  // key -> appid, for every record
+        Uses uses;                                     // of those
+        std::set<uint32_t> placed, binding, chained;   // with hasPos, a bindOther, steps in `chain`
+        std::set<uint32_t> backlinked;                 // given a back-link since the last reset
+        std::map<std::array<int, 3>, std::vector<uint32_t>> cells;  // the placed, by cell, in no order
+        std::unordered_map<uint32_t, std::array<int, 3>> where;     // of the placed
+        // What the next obj relink has to look at (relinkObjs): the objs touched and those they are or were bound to, and
+        // the cells they stand or stood in. relinkAll: everything.
+        std::unordered_map<uint32_t, uint32_t> binds;              // binding obj -> the obj it names
+        std::unordered_map<uint32_t, std::set<uint32_t>> binders;  // and back
+        std::unordered_set<uint32_t> relinkKeys;
+        std::set<std::array<int, 3>> relinkCells;
+        bool relinkAll = true;
+    };
+    const AtomIndex& atomIndex() const;  // brought up to date
+    mutable AtomIndex atomIndex_;
+
+    // What ingest and the GC touched, for an owner that sets `on` and takes out what it has dealt with.
+    struct Changes {
+        bool on = false;
+        std::set<uint32_t> appearances;  // defined or freed
+        std::set<uint32_t> atoms;        // keys: built, changed, removed or freed
+        std::set<std::array<uint16_t, 3>> tiles;
+    } changes;
+    void touched(uint32_t atom) {
+        atomIndex_.kept = true;
+        atomIndex_.dirty.insert(atom);
+        if (changes.on) changes.atoms.insert(atom);
+    }
 };
 
 constexpr size_t kChatCap = 500;

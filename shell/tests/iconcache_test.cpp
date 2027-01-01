@@ -1,3 +1,4 @@
+#include <QDeadlineTimer>
 #include <QtTest>
 #include "tests/testmain.h"
 #include <limits>
@@ -785,6 +786,56 @@ private slots:
         // Missing-state icon() leaves the source unchanged (f_nostate corpus);
         // ordinary selection still has no default state to draw.
         QVERIFY(cache.icon(10).frame("", 2).isNull());
+    }
+
+    // With sheets read on another thread, one that takes long is ready in a later preparation, and is the same.
+    void backgroundDecoding() {
+        QImage large(4096, 4096, QImage::Format_RGBA8888);
+        for (int y = 0; y < large.height(); ++y)
+            for (int x = 0; x < large.width(); ++x) large.setPixel(x, y, qRgba(x * y, x ^ y, x + y, 255));
+        const QMap<uint32_t, QByteArray> files{{1, sheet()}, {2, png(large)}, {3, QByteArray("no icon")}};
+        int reads = 0;
+        const IconCache::Read read = [&](uint32_t id, QByteArray& bytes) { return ++reads, bytes = files[id], true; };
+        const IconCache::Resources resources{{1, 3}, {2, 3}, {3, 3}};
+        IconCache at_once, later;
+        later.setBackground(true);
+        at_once.begin(resources, read);
+        reads = 0;
+        later.begin(resources, read);
+        const auto first = later.lookup(1);
+        QVERIFY(!first.ready);
+        QCOMPARE(first.status, IconCache::Status::Deferred);
+        QVERIFY(later.unfinished());
+        for (uint32_t i = 0; i < resources.size(); ++i) {
+            const auto now = at_once.lookup(i), then = finish(later, resources, read, i);
+            QVERIFY(then.ready);
+            QCOMPARE(then.status, now.status);
+            QCOMPARE(later.icon(then.id).sheet, at_once.icon(now.id).sheet);
+        }
+        QVERIFY(!later.unfinished());
+        QCOMPARE(reads, 6);  // each once by either cache: a sheet under way is not read again
+    }
+
+    // A sheet begun under a larger allowance uses up a smaller one, and no more than that.
+    void backgroundDecodingKeepsTheAllowance() {
+        QImage large(4096, 4096, QImage::Format_RGBA8888);
+        for (int y = 0; y < large.height(); ++y)
+            for (int x = 0; x < large.width(); ++x) large.setPixel(x, y, qRgba(x * y, x ^ y, x + y, 255));
+        const QByteArray bytes = png(large);
+        const IconCache::Read read = [&](uint32_t, QByteArray& out) { return out = bytes, true; };
+        const IconCache::Resources resources{{1, 3}, {2, 3}};
+        IconCache cache;
+        cache.setBackground(true);
+        cache.begin(resources, read);
+        QCOMPARE(cache.lookup(0).status, IconCache::Status::Deferred);
+        QDeadlineTimer limit(20000);
+        bool ready = false;
+        while (!ready && !limit.hasExpired()) {
+            cache.begin(resources, read, 1000);
+            ready = cache.lookup(0).ready;
+        }
+        QVERIFY(ready);
+        QCOMPARE(cache.lookup(1).status, IconCache::Status::PixelLimit);
     }
 };
 FUGUE_TEST_MAIN(IconCacheTest)

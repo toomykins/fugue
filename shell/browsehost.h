@@ -37,10 +37,14 @@
 #include "skin/liveskin.h"
 
 class QLockFile;
+class QWebEngineNewWindowRequest;
 class QWebEngineProfile;
 class QWidget;
 
 namespace fugue::shell {
+
+class FileSaver;
+class PageFiles;
 
 class BrowseHost : public QObject {
     Q_OBJECT
@@ -56,6 +60,11 @@ public:
     std::shared_ptr<BrowseRscStore> store() const { return store_; }
     LocalOrigin* origin() { return origin_; }
     QWebEngineProfile* profile() const { return profile_; }
+#if FUGUE_HTML_WEBENGINE
+    // Where the files go that pages give the player (shell/pagefiles.h); without it they are dropped.
+    void setFileSaver(FileSaver* saver);
+    PageFiles* pageFiles() const { return pageFiles_; }
+#endif
     void setLiveSkin(std::shared_ptr<skin::LiveSkin> live) { live_ = std::move(live); }
     // Set at shutdown: a popup closed afterwards is not closed by the player and runs no on-close.
     void setQuitting() { quitting_ = true; }
@@ -142,6 +151,7 @@ private:
         bool byWindow = true;  // adoptControl
     };
     BrowserPane* makePane(QWidget* parent);
+    void openForPage(BrowserPane* opener, QWebEngineNewWindowRequest& request);
     Slot* slotFor(const QString& window);
     const Slot* slotFor(const QString& window) const;
     void show(Slot& s, const QString& html);
@@ -158,6 +168,7 @@ private:
     QWidget* anchor_;
     QWebEngineProfile* profile_ = nullptr;
     QLockFile* storageLock_ = nullptr;
+    PageFiles* pageFiles_ = nullptr;
     std::shared_ptr<BrowseRscStore> store_ = std::make_shared<BrowseRscStore>();
     LocalOrigin* origin_ = nullptr;
     std::shared_ptr<skin::LiveSkin> live_;

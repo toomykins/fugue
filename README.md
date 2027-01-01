@@ -4,6 +4,9 @@ Fugue is a native Linux, macOS and Windows client and launcher for BYOND games, 
 servers that run stock BYOND, without a BYOND install and without Wine. It is engineered for /vg/station. It is
 unofficial and not affiliated with BYOND.
 
+The Linux build also joins [OpenDream](https://github.com/OpenDreamProject/OpenDream) servers. This support is new; see
+[OpenDream servers](#opendream-servers).
+
 **Status:** the rewritten GPU renderer supports terrain, entities, HUDs, lighting and selected effects. BYOND appearance, input and UI parity remain incomplete; see [docs/RENDERING.md](docs/RENDERING.md) for the architecture and limitations.
 
 ![Fugue playing /vg/station as the AI, with the camera list and the crew monitor open](docs/images/vgstation.png)
@@ -25,6 +28,9 @@ Download the latest build from the [releases page](https://github.com/toomykins/
 
   `fugue.flatpak` on the releases page is the same build for offline installs, but it does not update. To switch from it,
   run `flatpak uninstall --user io.github.toomykins.Fugue` and then the install line above; your sign-ins and cache stay.
+  Without Flatpak, download `Fugue-x86_64.AppImage`, allow it to run (`chmod +x Fugue-x86_64.AppImage`) and open it. It
+  needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36), and does not update itself. Where the system blocks the sandbox
+  for web pages, as Ubuntu 24.04 does, Fugue offers on its first start to add the permission it needs.
 * **Windows:** `Fugue-windows-x64.zip`. Unzip it and run `Fugue\bin\fugue-qt.exe`. The build is not signed, so Windows
   SmartScreen may ask first: choose "More info", then "Run anyway".
 * **macOS:** `Fugue-macos-apple-silicon.zip` or `Fugue-macos-intel.zip`. Unzip it and move `Fugue.app` to Applications.
@@ -62,6 +68,13 @@ build/app/fugue-qt client --connect host:port   # the game window, as a guest
 On macOS, open `build/app/Fugue.app`, or run `build/app/Fugue.app/Contents/MacOS/Fugue` with the same arguments.
 
 All options, state directories and environment variables are in [docs/USAGE.md](docs/USAGE.md).
+
+### OpenDream servers
+
+On Linux, add a server by its `ss14://` address in the launcher, or run `fugue-qt pager -join ss14://host:port`. You play as a
+guest or with a Space Station 14 account, whichever the server allows. Fugue joins servers that run engine version 299.2.2,
+299.2.4 or 299.3.2, and a server's page in the launcher says when it runs another one. The Windows and macOS builds list these
+servers but cannot join them yet.
 
 ## Documentation
 

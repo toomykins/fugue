@@ -12,7 +12,8 @@
 | `shell/` | the Qt Widgets/WebEngine window, worker scene preparation, QRhi MAP renderer, stat panel, input, HTML browser panes and loopback origin |
 | `account/` | account files, `key.txt` handling, login records, hub primitives |
 | `pager/` | the launcher: server list, sign-in, join logic, DreamSeeker command-line compatibility, window UI |
-| `app/` | the `fugue-qt` executable: the `pager` and `client` modes |
+| `opendream/` | the `opendream` mode, a process between an OpenDream server and the game window; Linux only |
+| `app/` | the `fugue-qt` executable: the `pager`, `client` and `opendream` modes |
 | `tools/` | the canonical JSON writer |
 | `tests/`, `*/tests/` | tests and their recorded data |
 | `platform/` | shared Linux/macOS socket and close-on-exec pipe helpers |

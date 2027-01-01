@@ -3,6 +3,7 @@
 // The wire is parsed by the proto/ decoders (proto/messages.h); this file holds the model rules, i.e. what a decoded
 // record does to the world.
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
@@ -477,8 +478,9 @@ Atom* Session::record(uint32_t id, uint16_t key, bool fresh) {
         w.bindPendingImages(id, a.renderIdentity);
     };
     auto it = w.atoms.find(id);
+    if (it == w.atoms.end() && !fresh) return nullptr;
+    w.touched(id);
     if (it == w.atoms.end()) {
-        if (!fresh) return nullptr;
         Atom& a = w.atoms[id];
         a.key = key;
         a.haveKey = true;
@@ -572,12 +574,86 @@ void Session::bindAppearance(Atom& a, uint32_t appid, uint32_t id) {
     }
     stampIcon(a.iconStartNs, a.appid, appid);
     a.appid = appid;
+    w_.touched(id);
+}
+
+const World::AtomIndex& World::atomIndex() const {
+    AtomIndex& x = atomIndex_;
+    const bool kept = x.kept;
+    const auto update = [&](uint32_t key) {
+        const auto it = atoms.find(key);
+        const Atom* a = it == atoms.end() ? nullptr : &it->second;
+        const auto look = x.looks.find(key);
+        if (look != x.looks.end() && !(a && a->appid == look->second)) {
+            x.uses.drop(look->second);
+            x.looks.erase(look);
+        }
+        if (a && x.looks.insert({key, a->appid}).second) x.uses.add(a->appid);
+        const auto put = [&](std::set<uint32_t>& set, bool in) { in ? void(set.insert(key)) : void(set.erase(key)); };
+        put(x.placed, a && a->hasPos);
+        const bool obj = !(key & kRegistryA);
+        if (obj) x.relinkKeys.insert(key);
+        auto at = x.where.find(key);
+        if (at != x.where.end()) {
+            if (obj) x.relinkCells.insert(at->second);
+            if (!(a && a->hasPos && at->second == std::array<int, 3>{a->x, a->y, a->z})) {
+                auto cell = x.cells.find(at->second);
+                auto& there = cell->second;
+                *std::find(there.begin(), there.end(), key) = there.back();
+                there.pop_back();
+                if (there.empty()) x.cells.erase(cell);
+                x.where.erase(at);
+                at = x.where.end();
+            }
+        }
+        if (a && a->hasPos && at == x.where.end()) {
+            const std::array<int, 3> cell{a->x, a->y, a->z};
+            x.where.emplace(key, cell);
+            x.cells[cell].push_back(key);
+            if (obj) x.relinkCells.insert(cell);
+        }
+        if (obj) {
+            const uint32_t other = a ? a->bindOther : 0xffff;
+            auto bind = x.binds.find(key);
+            if (bind != x.binds.end()) {
+                x.relinkKeys.insert(bind->second);
+                if (bind->second != other) {
+                    auto by = x.binders.find(bind->second);
+                    by->second.erase(key);
+                    if (by->second.empty()) x.binders.erase(by);
+                    x.binds.erase(bind);
+                    bind = x.binds.end();
+                }
+            }
+            if (other != 0xffff && bind == x.binds.end()) {
+                x.binds.emplace(key, other);
+                x.binders[other].insert(key);
+                x.relinkKeys.insert(other);
+            }
+        }
+        put(x.binding, a && a->bindOther != 0xffff);
+        put(x.chained, a && !a->chain.steps.empty());
+        if (a && a->backlink != 0xffff) x.backlinked.insert(key);
+    };
+    for (uint32_t key : x.dirty) update(key);
+    x.dirty.clear();
+    if (x.looks.size() != atoms.size()) {  // hand-built
+        x = {};
+        x.kept = kept;
+        for (const auto& [key, a] : atoms) update(key);
+    }
+    return x;
 }
 
 void Session::setTile(const std::array<uint16_t, 3>& key, uint32_t appid) {
     const auto previous = w_.tiles.find(key);
-    if (previous == w_.tiles.end() || previous->second != appid) w_.tileRevision[key] = ++w_.nextTileRevision;
-    w_.tiles[key] = appid;
+    if (previous == w_.tiles.end() || previous->second != appid) {
+        w_.tileRevision[key] = ++w_.nextTileRevision;
+        if (previous != w_.tiles.end()) w_.tileUses.drop(previous->second);
+        w_.tileUses.add(appid);
+        w_.tiles[key] = appid;
+        if (w_.changes.on) w_.changes.tiles.insert(key);
+    }
     stampIcon(w_.tileIconStart[key], appid);
 }
 
@@ -987,7 +1063,13 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
             else
                 w.layer2Appids.erase(appid);  // World::layer2Appids
             w.layer2Indexed = true;
-            w.appearances[appid] = {std::move(*m), w.resync.tick};
+            if (m->renderTarget.empty())
+                w.targetAppids.erase(appid);
+            else
+                w.targetAppids.insert(appid);
+            static std::atomic<uint64_t> definitions{0};  // across sessions, whose worlds one cache may see
+            w.appearances[appid] = {std::move(*m), w.resync.tick, 0, ++definitions};
+            if (w.changes.on) w.changes.appearances.insert(appid);
             return;
         }
         case S2C::MobBind:
@@ -996,7 +1078,11 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
                 decoded([&] { return typ == S2C::MobBind ? proto::decodeMobBind(body) : proto::decodeObjBind(body); });
             if (!m) return;
             uint32_t ref = m->ref, appid = m->appid;
-            w.refBind[ref] = appid;  // keyed by ref alone, not by table
+            if (auto [bound, fresh] = w.refBind.insert({ref, appid}); !fresh) {  // keyed by ref alone, not by table
+                w.refBindUses.drop(bound->second);
+                bound->second = appid;
+            }
+            w.refBindUses.add(appid);
             // Each message names ONE table. The S2C::MobBind binds the MOB table (the one C2S::ResyncMob polls) and
             // clears the record's resync marks. ObjBind binds the OBJ table (the one C2S::ResyncObj polls). Both create
             // an absent record, as DreamDaemon answers a poll for an id outside the client's window with its binding.
@@ -1005,12 +1091,14 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
                 if (w.haveSelf && ref == w.selfRef) {
                     auto it = w.atoms.find(ref | kRegistryA);
                     if (it != w.atoms.end()) it->second.appid = appid;
+                    w.touched(ref | kRegistryA);
                     return;
                 }
                 if (w.atoms.count(ref) && w.atoms.count(ref | kRegistryA)) return;
                 for (uint32_t key : {ref, ref | kRegistryA}) {
                     auto it = w.atoms.find(key);
                     if (it != w.atoms.end()) it->second.appid = appid;
+                    w.touched(key);
                 }
                 return;
             }
@@ -1043,6 +1131,7 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
             uint32_t reg = typ == S2C::MobGone ? kRegistryA : 0u;
             for (uint32_t id : proto::decodeGone(body).ids) {
                 uint32_t key = reg | id;
+                w.touched(key);
                 w.vis.deleted(key);
                 if (auto pending = w.pendingImageTargets.find(key); pending != w.pendingImageTargets.end()) {
                     for (uint32_t image : pending->second) w.imageInstances.at(image).targetIdentity = UINT64_MAX;
@@ -1239,6 +1328,7 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
             uint32_t key = m->ref | (m->kind == 3 ? kRegistryA : 0u);
             auto it = w.atoms.find(key);
             if (it == w.atoms.end()) return;
+            w.touched(key);
             if (steps) {
                 uint32_t to = m->steps.back().to;
                 if (to == 0) return;
@@ -1266,6 +1356,7 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
                 (!w.atoms.count(w.selfRef | kRegistryA) || w.resync.freed.erase(w.selfRef | kRegistryA))) {
                 Atom& a = w.atoms[w.selfRef | kRegistryA];
                 a.bindOther = a.backlink = 0xffff;
+                w.touched(w.selfRef | kRegistryA);
                 markNewMob(w, w.selfRef | kRegistryA);
             }
             return;
@@ -1433,7 +1524,7 @@ void Session::ingest(uint16_t typ, ByteSpan body) {
                 if ((fresh || moved) && kind == 7) {
                     image.turfWidth = image.turfHeight = 0;
                     const uint64_t area = uint64_t(w.bounds.maxX) * w.bounds.maxY;
-                    // Recorded ImageCreate turf cells are zero-based row-major world indices.
+                    // ImageCreate turf cells are zero-based row-major world indices.
                     if (w.bounds.maxX > 0 && w.bounds.maxX <= UINT16_MAX && w.bounds.maxY > 0 &&
                         w.bounds.maxY <= UINT16_MAX && area && target / area <= UINT16_MAX) {
                         image.turfCell = {uint16_t(target % w.bounds.maxX),

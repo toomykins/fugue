@@ -52,12 +52,13 @@ std::vector<bool> takenByHost(const std::vector<const char*>& before, const std:
 // True when argv[0]'s basename is dreamseeker or dreamseeker.exe (case-insensitive): Fugue was installed AS DreamSeeker.
 bool invokedAsDreamSeeker(const std::string& argv0);
 
-// The binary's mode switch (app/launcher.cpp main). args = argv[1..]. A leading `pager` / `client` / `version` subcommand
-// picks the mode and is removed; `--version` anywhere picks "version"; otherwise a release build is the pager (a player starts it from a menu with no arguments)
+// The binary's mode switch (app/launcher.cpp main). args = argv[1..]. A leading `pager` / `client` / `version` /
+// `webcheck` / `opendream` subcommand picks the mode and is removed; `--version` anywhere picks "version", except after
+// `opendream`; otherwise a release build is the pager (a player starts it from a menu with no arguments)
 // and a development build the client. Invoked as DreamSeeker the mode is ALWAYS the client and no subcommand is read: a bare
 // `pager` is a target to DreamSeeker, and is one here too.
 struct Mode {
-    std::string mode;               // "pager" | "client" | "version"
+    std::string mode;               // "pager" | "client" | "version" | "webcheck" | "opendream"
     std::vector<std::string> rest;  // args with the subcommand removed
     bool asDreamSeeker = false;
 };

@@ -123,6 +123,7 @@ DecodedEntityAppearance decodeEntityAppearance(const proto::Appearance& fields, 
             out.hasPlane = fields.hasPlane;
             out.plane = int(fields.plane);
             out.offset = QPoint(fields.pixelX + fields.pixelW, -(fields.pixelY + fields.pixelZ));
+            out.iconShift = QPoint(fields.iconW, -fields.iconZ);
             if (fields.hasColor) {
                 for (int i = 0; i < 4; ++i) out.tint[i] = float(fields.color[i]) / 255;
                 // A colour matrix set over a plain colour or alpha leaves the old RGBA on the wire; stock draws the matrix

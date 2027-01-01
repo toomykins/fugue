@@ -2,12 +2,15 @@
 #include <QCloseEvent>
 #include <QColor>
 #include <QColorDialog>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <cstdio>
 #include <functional>
@@ -17,7 +20,8 @@
 
 namespace fugue::shell {
 namespace {
-constexpr quint32 kNum = 0x0008, kNull = 0x0080, kMessage = 0x0800, kColor = 0x020000;
+constexpr quint32 kNum = 0x0008, kNull = 0x0080, kMessage = 0x0800, kColor = 0x020000, kFile = 0x10, kIcon = 0x200,
+                  kSound = 0x400;
 
 // Reports the dialog's single outcome through done_. Closing without an answer counts as a cancel only when the dialog
 // is cancellable. Stock DreamSeeker offers no way out of an alert() or a non-null input() but an answer, so such a
@@ -84,13 +88,22 @@ void PromptHost::withdraw(quint32 id, bool alert) {
     auto same = [id, alert](const PromptRequest& r) { return !r.verbArg && r.id == id && r.alert == alert; };
     for (auto it = queue_.begin(); it != queue_.end();) it = same(*it) ? queue_.erase(it) : it + 1;
     if (!cur_ || curDone_ || curVerbArg_ || curId_ != id || curAlert_ != alert) return;
-    curDone_ = true;
     std::fprintf(stderr, "[prompt] %s id=%u withdrawn - closed\n", alert ? "alert" : "input", id);
+    dropCurrent();
+    showNext();
+}
+
+void PromptHost::clear() {
+    queue_.clear();
+    if (cur_ && !curDone_) dropCurrent();
+}
+
+void PromptHost::dropCurrent() {
+    curDone_ = true;
     static_cast<PromptDialog*>(cur_.data())->done = nullptr;
     cur_->hide();
     cur_->deleteLater();
     cur_.clear();
-    showNext();
 }
 
 void PromptHost::showNext() {
@@ -236,6 +249,52 @@ QDialog* PromptHost::build(const PromptRequest& r) {
             le->hide();
             focus = list;
         }
+    } else if (model::inputWantsFile(r.typeMask)) {
+        // Stock shows the system's file window at once. So does this, and what it picks is the answer; closing it
+        // leaves this dialog for a question that must be answered, and otherwise cancels.
+        auto* row = new QHBoxLayout;
+        auto* le = wirePaste(new QLineEdit(d));
+        le->setObjectName("promptField");
+        auto* pick = new QPushButton("Browse...", d);
+        pick->setObjectName("promptPick");
+        d->accepts = [le] { return QFileInfo(le->text()).isFile() && QFileInfo(le->text()).isReadable(); };
+        auto browse = [d, le, cancellable, title = d->windowTitle(), mask = r.typeMask] {
+            const QString icons = "Image files (*.dmi *.bmp *.png *.gif *.jpg *.jpeg)",
+                          sounds = "Sound files (*.mid *.midi *.mod *.s3m *.xm *.it *.oxm *.wav *.ogg *.mp3)";
+            QStringList filters;
+            if (!(mask & kFile)) {
+                if (mask & kIcon) filters << icons;
+                if (mask & kSound) filters << sounds;
+            }
+            auto* f = new QFileDialog(d, title);
+            f->setObjectName("promptFiles");
+            f->setAttribute(Qt::WA_DeleteOnClose);
+            f->setFileMode(QFileDialog::ExistingFile);
+            f->setNameFilters(filters << "All files (*)");
+            QObject::connect(f, &QFileDialog::fileSelected, d, [d, le](const QString& path) {
+                le->setText(path);
+                if (d->accepts()) d->finish(true);
+            });
+            QObject::connect(f, &QFileDialog::rejected, d, [d, le, cancellable] {
+                if (cancellable) return d->finish(false);
+                // The system's window gives the focus to the main one as it goes.
+                QTimer::singleShot(150, d, [d, le] {
+                    d->activateWindow();
+                    le->setFocus();
+                });
+            });
+            f->open();
+        };
+        QObject::connect(pick, &QPushButton::clicked, d, browse);
+        QObject::connect(le, &QLineEdit::returnPressed, d, [d] {
+            if (d->accepts()) d->finish(true);
+        });
+        if (!none) QMetaObject::invokeMethod(pick, "click", Qt::QueuedConnection);
+        row->addWidget(le, 1);
+        row->addWidget(pick);
+        lay->addLayout(row);
+        d->value = [le] { return le->text(); };
+        focus = le;
     } else if (r.typeMask & kColor) {
         auto* row = new QHBoxLayout;
         auto* le = wirePaste(new QLineEdit(r.def, d));

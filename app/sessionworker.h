@@ -100,6 +100,7 @@ signals:
     void chatLines(const QStringList& html);
     void promptRequested(
         const fugue::shell::PromptRequest& r);  // an alert()/input() the player must answer, or a missing verb argument
+    void promptsEnded();                        // the session is over, and nothing waits on its dialogs any more
     void promptWithdrawn(quint32 id,
                          bool alert);  // the server dropped that alert()/input(): close its dialog unanswered
     void statView(const fugue::shell::StatView& v);  // the INFO control's tab strip + rows (changed)
@@ -107,6 +108,9 @@ signals:
                     quint64 skinRevision);  // ordered against later popup winsets
     void outputFile(const QString& control,
                     const QString& html);  // output(file, "win.ctl"): the page for that browser control
+    // ftp(file) and run(file), which `action` tells apart: the player may keep it.
+    void saveFile(const QString& name, const QByteArray& data, const QString& action);
+    void fileLost(const QString& name, const QString& why);  // one that was refused or did not arrive whole
     void pageCall(const QString& target, const QString& fn,
                   const QStringList& args);  // output(v, "win.ctl:fn") into a page's JS; target = "win.ctl"
     void browseClosed(const QString& name);

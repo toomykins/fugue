@@ -19,10 +19,11 @@
 #include <cstdlib>
 #include "net/guest.h"
 #include "pager/model.h"
+#include "pager/opendream.h"
 
 namespace fugue::pager {
 
-const char* const kPasswordVars[] = {"FUGUE_BYOND_PASSWORD", nullptr};
+const char* const kPasswordVars[] = {"FUGUE_BYOND_PASSWORD", "FUGUE_SS14_PASSWORD", "FUGUE_SS14_CODE", nullptr};
 
 std::vector<std::string> buildArgs(const account::Config& cfg, const account::Server& srv) {
     std::vector<std::string> a{"--connect", srv.addr};
@@ -41,6 +42,20 @@ bool buildCommand(const account::Config& cfg, const account::Server& srv, const 
                   const std::vector<std::string>& passthrough, std::vector<std::string>* argv, std::string* err) {
     std::vector<std::string> prefix;
     if (!resolveClientArgv(cfg.client, CheckOptions{true, selfExe}, &prefix, err)) return false;
+    if (isOpenDream(srv.addr)) {
+        const std::string helper = openDreamHelper(selfExe);
+        if (helper.empty()) {
+            if (err) *err = "this Fugue was built without support for OpenDream servers";
+            return false;
+        }
+        // No BYOND account: that server must not see one, and the program between them is not asked to hold it.
+        prefix.insert(prefix.end(), {"--connect", "{address}"});
+        prefix.insert(prefix.end(), srv.flags.begin(), srv.flags.end());
+        prefix.insert(prefix.end(), passthrough.begin(), passthrough.end());
+        const bool guest = !ss14HandedOver() && accountType(AccountKind::Ss14).status(cfg).state == AccountState::Guest;
+        *argv = openDreamCommand(helper, srv.addr, prefix, guest);
+        return true;
+    }
     *argv = prefix;
     for (auto& s : buildArgs(cfg, srv)) argv->push_back(s);
     for (auto& s : passthrough) argv->push_back(s);
@@ -56,9 +71,14 @@ std::string displayCommand(const std::vector<std::string>& argv) {
     return o;
 }
 
-QProcessEnvironment childEnvironment() {
+QProcessEnvironment childEnvironment(AccountKind kind) {
     QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
     for (const char* const* v = kPasswordVars; *v; v++) e.remove(QString::fromLatin1(*v));
+    if (kind != AccountKind::Ss14)
+        for (const QString& k : e.keys())
+            if (k.startsWith("ROBUST_AUTH_", Qt::CaseInsensitive)) e.remove(k);
+    if (kind != AccountKind::Byond)
+        for (const char* v : {"FUGUE_IDENTITY", "FUGUE_KEYTXT"}) e.remove(QString::fromLatin1(v));
     return e;
 }
 
@@ -128,17 +148,17 @@ std::string clientLogPath() {
     return h ? *h + "/.fugue/client.log" : std::string();
 }
 
-std::string guestChoicePath() {
+std::string guestChoicePath(AccountKind kind) {
     std::string d = account::qtStateDir();
-    return d.empty() ? std::string() : d + "/pager-guest";
+    return d.empty() ? std::string() : d + "/" + accountType(kind).guestFile;
 }
-bool guestRemembered() {
-    std::string p = guestChoicePath();
+bool guestRemembered(AccountKind kind) {
+    std::string p = guestChoicePath(kind);
     struct stat st;
     return !p.empty() && ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
-bool rememberGuest(bool on, std::string* err) {
-    std::string p = guestChoicePath();
+bool rememberGuest(bool on, std::string* err, AccountKind kind) {
+    std::string p = guestChoicePath(kind);
     if (p.empty()) {
         if (err) *err = "$HOME is not defined";
         return false;
@@ -179,16 +199,23 @@ std::atomic<int> gSignal{0};
 void onSignal(int) { gSignal = 1; }
 }  // namespace
 
-int runHeadless(const std::vector<std::string>& argv, FILE* out) {
+void keepTail(std::string& said, const QByteArray& more) {
+    said.append(more.constData(), size_t(more.size()));
+    if (said.size() > 8192) said.erase(0, said.size() - 4096);
+}
+
+int runHeadless(const std::vector<std::string>& argv, FILE* out, AccountKind kind, GameEnd* end) {
     if (argv.empty()) return 2;
     QProcess p;
     p.setProcessChannelMode(QProcess::MergedChannels);
-    p.setProcessEnvironment(childEnvironment());
+    p.setProcessEnvironment(childEnvironment(kind));
     QStringList args;
     for (size_t i = 1; i < argv.size(); i++) args << QString::fromStdString(argv[i]);
     p.start(QString::fromStdString(argv[0]), args);
     if (!p.waitForStarted(10000)) {
-        std::fprintf(out, "[pager] could not start %s: %s\n", argv[0].c_str(), p.errorString().toUtf8().constData());
+        const std::string why = "[pager] could not start " + argv[0] + ": " + p.errorString().toStdString() + "\n";
+        std::fputs(why.c_str(), out);
+        if (end) *end = {GameEnd::kNotStarted, false, why};
         return 127;
     }
     FILE* logf = nullptr;
@@ -211,6 +238,7 @@ int runHeadless(const std::vector<std::string>& argv, FILE* out) {
     auto drain = [&] {
         QByteArray b = p.readAll();
         if (b.isEmpty()) return;
+        if (end) keepTail(end->said, b);
         std::fwrite(b.constData(), 1, size_t(b.size()), out);
         std::fflush(out);
         if (logf) {
@@ -236,7 +264,9 @@ int runHeadless(const std::vector<std::string>& argv, FILE* out) {
     if (logf) std::fclose(logf);
     ::signal(SIGINT, oldInt);
     ::signal(SIGTERM, oldTerm);
-    return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : 128 + 2;
+    const bool crashed = p.exitStatus() != QProcess::NormalExit;
+    if (end) end->code = crashed ? GameEnd::kCrashed : p.exitCode(), end->stopped = forwarded;
+    return crashed ? 128 + 2 : p.exitCode();
 }
 
 // ---------------- desktop ----------------

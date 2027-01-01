@@ -4,16 +4,16 @@
 #       build-flatpak packaging/flatpak/io.github.toomykins.Fugue.yml     (run from the repository root)
 #   flatpak run io.github.toomykins.Fugue
 #
-# Runtime: KDE 6.10 (Qt 6.10; flathub's kde-6.11 builder image cannot update its runtimes) plus the QtWebEngine base app, since the KDE runtime has no WebEngine.
+# Runtime: KDE 6.11 (Qt 6.11) plus the QtWebEngine base app, since the KDE runtime has no WebEngine.
 # All client state (~/.fugue: sign-ins, sid, cauth.txt, macros, resource cache) persists in
 # ~/.var/app/io.github.toomykins.Fugue/, separate from a native install's, so a Flatpak install starts fresh.
 # ~/.byond/cfg is visible read-only so the sign-in screen can import an existing BYOND key.txt.
 id: io.github.toomykins.Fugue
 runtime: org.kde.Platform
-runtime-version: '6.10'
+runtime-version: '6.11'
 sdk: org.kde.Sdk
 base: io.qt.qtwebengine.BaseApp
-base-version: '6.10'
+base-version: '6.11'
 command: fugue-qt
 finish-args:
   - --share=network
@@ -33,8 +33,8 @@ finish-args:
   # the pager's tray icon (StatusNotifierItem): without it Qt reports no tray and closing the pager while a game runs
   # minimizes it instead of hiding it to the tray
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Chromium's own sandbox cannot nest inside bubblewrap; the Flatpak sandbox stands in for it (the BaseApp's documented setting).
-  - --env=QTWEBENGINE_DISABLE_SANDBOX=1
+  # Never set QTWEBENGINE_DISABLE_SANDBOX here: the base app's WebEngine has Flatpak start the processes of web pages in a
+  # second sandbox, without the files and the network of Fugue.
 cleanup-commands:
   - /app/cleanup-BaseApp.sh
 modules:
@@ -68,6 +68,19 @@ modules:
       - type: archive
         url: https://lib.openmpt.org/files/libopenmpt/src/libopenmpt-0.8.9+release.autotools.tar.gz
         sha256: d7ce84fd05d686c4bcf66af40eae857afa371442db60eeda3f874bd6cf6fc318
+  # Joining OpenDream servers (opendream/); the runtime has the zstd and OpenSSL it needs too. Static, so only Fugue has it.
+  - name: libsodium
+    buildsystem: autotools
+    config-opts:
+      - --disable-shared
+      - --enable-static
+      - --with-pic
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://github.com/jedisct1/libsodium/releases/download/1.0.20-RELEASE/libsodium-1.0.20.tar.gz
+        sha256: ebb65ef6ca439333c2bb41a0c1990587288da07f6c7fd07cb3a18cc18d30ce19
   - name: fugue-qt
     buildsystem: cmake-ninja
     builddir: true
@@ -77,6 +90,7 @@ modules:
       # a release must play tracker modules: fail the build rather than ship one that refuses them
       - -DFUGUE_OPENMPT=ON
       - -DFUGUE_GAMEPAD=ON
+      - -DFUGUE_OPENDREAM=ON
     sources:
       - type: dir
         path: ../..

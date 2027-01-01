@@ -120,9 +120,9 @@ EntityMap::Template EntityMap::TemplateBuilder::constructTree(const TemplateRequ
             (!ap.maptext.isEmpty() && localCapture && !hiddenCapture) ||
             // On a vis copy stock ignores an overlay's own screen_loc and draws it on its atom. Other grouped trees
             // still refuse such an overlay (not checked against stock).
-            (!root && !ap.screenLoc.isEmpty() && !localCapture && !visTree) ||
-            ap.imageOverride || !ap.colorValid || ap.blend > 5 ||
-            (localCapture && ap.blend == 3) || !ap.matrixValid || !StaticAffine::make(ap.matrix, {tile_, tile_})) {
+            (!root && !ap.screenLoc.isEmpty() && !localCapture && !visTree) || ap.imageOverride || !ap.colorValid ||
+            ap.blend > 5 || (localCapture && ap.blend == 3) || !ap.matrixValid ||
+            !StaticAffine::make(ap.matrix, {tile_, tile_})) {
             fail(TraceReason::EffectCombination, id);
             return;
         }
@@ -300,7 +300,8 @@ EntityMap::Template EntityMap::TemplateBuilder::constructTree(const TemplateRequ
         for (auto child : ap.underlays)
             self(self, child, at, ordinal, dir, plane, layer, childMaterial, childGroup, false, childMatrix);
         if (source || (image && !image->isNull())) {
-            Part part{image, top, plane, layer, material.tint};
+            const QPoint shown = source ? top : top + ap.iconShift;
+            Part part{image, shown, plane, layer, material.tint};
             part.color = material.color;
             part.blend = material.blend;
             part.size = iconSize;
@@ -335,7 +336,7 @@ EntityMap::Template EntityMap::TemplateBuilder::constructTree(const TemplateRequ
                 part.smooth =
                     !ap.pixelScale;  // bilinear unless its own PIXEL_SCALE (static-transform-world, vis-world set c)
             }
-            QRectF bounds = part.affine ? QRectF(part.affine->bounds.translated(top)) : QRectF(top, iconSize);
+            QRectF bounds = part.affine ? QRectF(part.affine->bounds.translated(shown)) : QRectF(shown, iconSize);
             for (auto g = group; g; g = g->parent) {
                 groupBounds[g.get()] = groupBounds[g.get()].united(bounds);
                 bounds = g->transform.mapRect(bounds);

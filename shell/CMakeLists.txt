@@ -36,6 +36,10 @@ else()
     ${CMAKE_CURRENT_SOURCE_DIR}/browsehost.h)
   set(_shell_html_libs "")
 endif()
+if(NOT FUGUE_HTML_BACKEND STREQUAL "webengine")
+  # Pages' own file choosers and dialogs are QtWebEngine's (pagefiles.h, pagecall.h).
+  list(FILTER shell_srcs EXCLUDE REGEX "/(pagefiles|pagecall)\\.cpp$")
+endif()
 add_library(fugue_shell STATIC ${shell_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fugue.qrc)
 if(TARGET SDL3::SDL3)
   target_link_libraries(fugue_shell PRIVATE SDL3::SDL3)
@@ -303,6 +307,10 @@ fugue_shell_test(shell_imeinset  imeinset_test)  # Android keyboard inset: nativ
 fugue_shell_test(shell_logredact  logredact_test)  # Android Logs/Copy redaction: accounts and secrets go, diagnostics stay
 fugue_shell_test(shell_exitinfo  exitinfo_test)  # Android Logs: previous-run exit info, trace excerpts, previous-run log tail, redaction of all of it
 fugue_shell_test(shell_backdecision  backdecision_test)  # Android Back: popup, quit confirmation, game screen, start dialog
+fugue_shell_test(shell_filesaver filesaver_test)   # ftp() and run(): "Save As", the question before it, what may be opened
+if(TARGET filesaver_test)
+  target_compile_definitions(filesaver_test PRIVATE FUGUE_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
+endif()
 fugue_shell_test(shell_screenshot screenshot_test) # PNG saves, naming, default screenshot controls
 fugue_shell_test(shell_live     live_test)        # winset -> widgets, menu bar, skin button / menu commands, cross-thread sync
 fugue_shell_test(shell_browse   browse_test)      # browse(): popups, loopback origin, page<->client bridge, chat page
@@ -313,6 +321,20 @@ if(TARGET browse_test)
   fugue_add_test(shell_browse_runtime fugue_tests browse_runtime -o -,txt)
   # WebEngine start-up and page loads: portable, but outside the fast tier.
   set_tests_properties(shell_browse shell_browse_dock shell_browse_runtime PROPERTIES LABELS portable)
+endif()
+if(FUGUE_HTML_BACKEND STREQUAL "webengine")
+  fugue_shell_test(shell_pagefiles pagefiles_test)  # files that pages give the player: downloads, showSaveFilePicker
+  if(TARGET pagefiles_test)
+    set_tests_properties(shell_pagefiles PROPERTIES LABELS portable)
+  endif()
+  fugue_shell_test(shell_choosefile choosefile_test)  # files that pages ask for: <input type=file>, showOpenFilePicker
+  if(TARGET choosefile_test)
+    set_tests_properties(shell_choosefile PROPERTIES LABELS portable)
+  endif()
+  fugue_shell_test(shell_pagecall pagecall_test 2)  # alert(), confirm(), prompt() of pages that go meanwhile
+  if(TARGET pagecall_test)
+    set_tests_properties(shell_pagecall_1of2 shell_pagecall_2of2 PROPERTIES LABELS portable)
+  endif()
 endif()
 fugue_shell_test(shell_recipefiler recipefiler_test)  # browse_rsc runtime icons (DDMI recipes) filed for pages as PNG
 fugue_shell_test(shell_compact  compact_test)     # compact mobile skin: when it is on, button rows, status pane, stat dropdown, statbrowser script

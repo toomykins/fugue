@@ -3,8 +3,11 @@
 //    timed out.") unless the client answers 0x0090 with the same body, as stock DreamSeeker 516 does.
 //  * After a world reboot (s2c 0x001e) the stock client handshakes again on the same connection: a sequenced 0x0001 under
 //    the current key with a 20-byte body (no seq0), then the login under the key the new reply derives.
+//  * What the old world still sends after its 0x001e (an open alert()'s 0x009d) is not the handshake reply. A
+//    server that ends the session, or an owner that stops, ends the wait.
 //  * reconnectStep follows stock DreamSeeker's rules for a lost, kicked, timed-out and rebooted session.
 #include "platform/socket.h"
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <QtTest>
 #include "tests/testmain.h"
@@ -43,8 +46,9 @@ struct ScriptedServer {
     C2s login1, probeAnswer, rehandshake, login2;
     bool login1Ok = false, probeOk = false, rehandshakeOk = false, login2Ok = false;
     Bytes rehandshakePlain;
+    enum Relogin { Plain, OldFrames, Goodbye, Silent } mode;
 
-    ScriptedServer() {
+    explicit ScriptedServer(Relogin m = Plain) : mode(m) {
         lfd = socket::create(AF_INET, SOCK_STREAM, 0);
         sockaddr_in a{};
         a.sin_family = AF_INET;
@@ -102,9 +106,18 @@ struct ScriptedServer {
             sendS2c(S2C::Probe, Bytes{7, 8, 9}, k);
             probeOk = readC2s(probeAnswer) && decryptBody(probeAnswer.body, k, p) && p == Bytes{7, 8, 9};
             sendS2c(S2C::Reboot, Bytes{}, k);
+            if (mode == OldFrames) sendS2c(S2C::PromptWithdraw, Bytes{0, 0, 0, 0, 1}, k);
             rehandshakeOk = readC2s(rehandshake) && decryptBody(rehandshake.body, k, rehandshakePlain) &&
                             rehandshakePlain.size() == 20;
-            if (rehandshakeOk) {
+            if (mode == Goodbye) sendS2c(S2C::SessionEnd, Bytes{0, 0}, k);
+            if (mode == Goodbye || mode == Silent) {
+                uint8_t b;
+                readN(fd, &b, 1);  // until the client closes
+            } else if (rehandshakeOk) {
+                if (mode == OldFrames) {
+                    sendS2c(S2C::PromptWithdraw, Bytes{1, 0, 0, 0, 0}, k);
+                    sendS2c(S2C::WorldState, Bytes{1, 2, 3}, k);
+                }
                 Handshake h2;
                 h2.proto = le32(&rehandshakePlain[0]);
                 h2.field2 = le32(&rehandshakePlain[4]);
@@ -124,6 +137,19 @@ struct ScriptedServer {
 
 class ReconnectTest : public QObject {
     Q_OBJECT
+    static SessionConfig config(const QTemporaryDir& td, const ScriptedServer& srv) {
+        SessionConfig cfg;
+        cfg.host = "127.0.0.1";
+        cfg.port = srv.port;
+        cfg.stateDir = td.path().toStdString();
+        cfg.humanPacing = false;
+        return cfg;
+    }
+    static void toReboot(Session& s) {
+        QCOMPARE(QString::fromStdString(s.connectAndLogin()), QString());
+        for (int i = 0; i < 50 && !s.stats().rebootRequested; i++) s.run(std::chrono::milliseconds(100));
+        QVERIFY(s.stats().rebootRequested);
+    }
 private slots:
     void initTestCase() {
         qputenv("TZ", "XXX-5:45");  // UTC+5.75
@@ -137,15 +163,8 @@ private slots:
     void probeIsAnsweredAndRebootLogsInAgainOnTheSameConnection() {
         QTemporaryDir td;
         ScriptedServer srv;
-        SessionConfig cfg;
-        cfg.host = "127.0.0.1";
-        cfg.port = srv.port;
-        cfg.stateDir = td.path().toStdString();
-        cfg.humanPacing = false;
-        Session s(cfg);
-        QCOMPARE(QString::fromStdString(s.connectAndLogin()), QString());
-        for (int i = 0; i < 50 && !s.stats().rebootRequested; i++) s.run(std::chrono::milliseconds(100));
-        QVERIFY(s.stats().rebootRequested);
+        Session s(config(td, srv));
+        toReboot(s);
         QVERIFY(s.stats().c2s.count(C2S::ProbeEcho));
         QCOMPARE(QString::fromStdString(s.relogin()), QString());
         QVERIFY(!s.stats().rebootRequested);
@@ -171,6 +190,46 @@ private slots:
         QVERIFY2(srv.login2Ok, "the login after the reboot did not decrypt under the new key");
         QCOMPARE(srv.login2.type, uint16_t(C2S::Login));
         QCOMPARE(srv.login2.seq, nextSeq(nextSeq(nextSeq(srv.seq0))));
+    }
+
+    void framesOfTheOldWorldAreNotTheHandshakeReply() {
+        QTemporaryDir td;
+        ScriptedServer srv(ScriptedServer::OldFrames);
+        Session s(config(td, srv));
+        toReboot(s);
+        int seen = 0;
+        s.setObserver([&](uint16_t, ByteSpan) { seen++; });
+        QCOMPARE(QString::fromStdString(s.relogin()), QString());
+        QCOMPARE(seen, 0);
+        s.close();
+        srv.th.join();
+        QVERIFY(srv.login2Ok);
+        QCOMPARE(srv.login2.seq, nextSeq(srv.rehandshake.seq));
+    }
+
+    void aServerThatEndsInsteadIsNotWaitedFor() {
+        QTemporaryDir td;
+        ScriptedServer srv(ScriptedServer::Goodbye);
+        Session s(config(td, srv));
+        toReboot(s);
+        QElapsedTimer t;
+        t.start();
+        QVERIFY(!s.relogin().empty());
+        QVERIFY(t.elapsed() < 3000);
+        s.close();
+    }
+
+    void theOwnerCanStopWaiting() {
+        QTemporaryDir td;
+        ScriptedServer srv(ScriptedServer::Silent);
+        Session s(config(td, srv));
+        toReboot(s);
+        QElapsedTimer t;
+        t.start();
+        QVERIFY(!s.relogin([&] { return t.elapsed() > 300; }).empty());
+        QVERIFY(t.elapsed() >= 300);
+        QVERIFY(t.elapsed() < 3000);
+        s.close();
     }
 
     void reconnectRules() {

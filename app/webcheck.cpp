@@ -6,10 +6,16 @@
 #include <QWebEnginePage>
 #include <QWebEngineView>
 #include <cstdio>
+#include "app/websandbox.h"
 
 int webcheckMain(int argc, char** argv) {
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
     QApplication app(argc, argv);
+    fugue::startWebEngine();
+    if (!fugue::webPagesSandboxed()) {
+        std::printf("webcheck failed: pages would run without a sandbox\n");
+        return 1;
+    }
     int rc = 1;
     QWebEngineView view;
     QObject::connect(view.page(), &QWebEnginePage::titleChanged, &app, [&](const QString& t) {
