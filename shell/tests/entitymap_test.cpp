@@ -2148,6 +2148,23 @@ private slots:
         QCOMPARE(draw(1500).size(), 1);
         QCOMPARE(master(half).tint[0], 191.f / 255);  // published frames remain immutable
     }
+    void iconShiftMovesTheIconAlone() {
+        auto w = world();
+        w.appearances[2] = w.appearances[1];
+        setFields(w.appearances[1], R"({"overlays":[2]})");
+        shell::TurfMap terrain;
+        shell::EntityMap scene;
+        const auto map = terrain.prepare(w, {}, 0, false);
+        const auto base = scene.prepare(w, map, reader());
+        QCOMPARE(base.size(), 2);
+        w.appearances[1].fields.iconW = 5;
+        w.appearances[1].fields.iconZ = 3;
+        shell::EntityMap fresh;
+        const auto moved = fresh.prepare(w, map, reader());
+        QCOMPARE(moved.size(), 2);
+        QCOMPARE(moved[0].position, base[0].position + QPoint(5, -3));
+        QCOMPARE(moved[1].position, base[1].position);
+    }
     void chainInstanceTimingAndImmutableGeometry() {
         auto w = world();
         shell::TurfMap terrain;
@@ -4163,7 +4180,7 @@ private slots:
             return true;
         };
         const auto map = terrain.prepare(w, {}, 0, false);
-        auto prepare = [&] { return scene.prepare(w, map, read, 0, &stats); };
+        auto prepare = [&] { return iconfixture::settled(scene, w, map, read, 0, &stats); };
         const auto standing = prepare();
         QCOMPARE(standing.size(), 2);
         const auto asset = standing[0].image.cacheKey();
@@ -4620,11 +4637,11 @@ private slots:
         const auto map = terrain.prepare(w, {}, 0, false);
         QVERIFY(scene.prepare(w, map, read, 0, nullptr, true).isEmpty());
         ready = true;
-        const auto first = scene.prepare(w, map, read, 0, nullptr, true);
+        const auto first = iconfixture::settled(scene, w, map, read, 0, nullptr, true);
         QCOMPARE(first.size(), 1);
         QCOMPARE(first[0].image.pixelColor(16, 16), QColor(Qt::red));
         w.resources[2] = {400, 0};
-        const auto remap = scene.prepare(w, map, read, 0, nullptr, true);
+        const auto remap = iconfixture::settled(scene, w, map, read, 0, nullptr, true);
         QCOMPARE(remap[0].image.pixelColor(16, 16), QColor(Qt::blue));
         QCOMPARE(first[0].image.pixelColor(16, 16), QColor(Qt::red));
         // Cached attachment copies still charge traversal work. Hostile input cannot
@@ -5152,6 +5169,7 @@ private slots:
         const auto named = ScreenLoc::target("map:1,1");
         QVERIFY(named);
         QCOMPARE(named->map, QString("map"));  // not an alias for the default MAP
+        QVERIFY(named->on("MAP") && !named->on("map2") && !named->on(""));
         QVERIFY(!ScreenLoc::target(QString(257, 'x')));
         QVERIFY(!ScreenLoc::target(":1,1"));
         const auto unsupported = shell::decodeEntityAppearance(
@@ -5232,7 +5250,7 @@ private slots:
         auto qualify = [&](uint32_t id) {
             auto fields =
                 QJsonDocument::fromJson(QByteArray::fromStdString(fieldsJson(f.world.appearances[id]))).object();
-            fields["screenLoc"] = "preview:1,1";
+            fields["screenLoc"] = id == 12 ? "PREVIEW:1,1" : "preview:1,1";
             setFields(f.world.appearances[id], QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString());
         };
         for (uint32_t id : {1u, 2u, 3u}) {
@@ -6535,13 +6553,13 @@ private slots:
         QCOMPARE(late.size(), 1);
         QCOMPARE(late[0].image.pixelColor(16, 0), QColor(130, 30, 20));
         data[987] = iconfixture::sheet();
-        const auto first = scene.prepare(w, map, read, 1200000000);
+        const auto first = iconfixture::settled(scene, w, map, read, 1200000000);
         QCOMPARE(first.size(), 2);
         QCOMPARE(first[1].image.pixelColor(16, 0), QColor(Qt::red));
         w.resources[3] = {988, 0};
         QCOMPARE(scene.prepare(w, map, read, 1250000000).size(), 1);
         data[988] = iconfixture::sheet(Qt::blue);
-        const auto remapped = scene.prepare(w, map, read, 1300000000);
+        const auto remapped = iconfixture::settled(scene, w, map, read, 1300000000);
         QCOMPARE(remapped[0].image.pixelColor(16, 0), QColor(210, 30, 20));
         QCOMPARE(remapped[1].image.pixelColor(16, 0), QColor(Qt::blue));
         QCOMPARE(first[1].image.pixelColor(16, 0), QColor(Qt::red));
@@ -6763,7 +6781,7 @@ private slots:
         shell::EntityMap scene;
         shell::EntityMap::Stats stats;
         const auto map = terrain.prepare(w, {}, 0, false);
-        const auto first = scene.prepare(w, map, read, 1000000000);
+        const auto first = iconfixture::settled(scene, w, map, read, 1000000000);
         QCOMPARE(first.size(), 1);
         const auto middle = scene.prepare(w, map, read, 1050000000);
         QCOMPARE(middle.size(), 1);
@@ -6989,7 +7007,7 @@ private slots:
         QVERIFY(scene.prepare(w, map, read, 0, &stats).isEmpty());
         QCOMPARE(stats.templateBuilds, uint64_t(0));
         data[200] = iconfixture::sheet();
-        const auto first = scene.prepare(w, map, read);
+        const auto first = iconfixture::settled(scene, w, map, read);
         QCOMPARE(first.size(), 1);
         QCOMPARE(first[0].image.pixelColor(20, 0), QColor(Qt::red));
         QCOMPARE(scene.prepare(w, map, read, 0, &stats).constData(), first.constData());
@@ -7001,19 +7019,17 @@ private slots:
         w.resources[1] = {300, 3};
         QVERIFY(scene.prepare(w, map, read).isEmpty());
         data[300] = iconfixture::sheet(Qt::blue);
-        const auto changed = scene.prepare(w, map, read);
+        const auto changed = iconfixture::settled(scene, w, map, read);
         QCOMPARE(changed[0].image.pixelColor(20, 0), QColor(Qt::blue));
         QCOMPARE(first[0].image.pixelColor(20, 0), QColor(Qt::red));
         shell::EntityMap fresh;
-        QVERIFY(samePixelsAndMetadata(changed, fresh.prepare(w, map, read)));
+        QVERIFY(samePixelsAndMetadata(changed, iconfixture::settled(fresh, w, map, read)));
         // The CPU turf reference uses the same late-dependency and ordinal-remap rules.
         w.tiles[{5, 5, 0}] = 2;
         shell::TurfMap cpu;
-        const auto blue = cpu.compose(w, read);
-        QCOMPARE(blue.pixelColor(52, 32), QColor(Qt::blue));
+        QTRY_COMPARE(cpu.compose(w, read).pixelColor(52, 32), QColor(Qt::blue));
         w.resources[1] = {200, 3};
-        const auto red = cpu.compose(w, read);
-        QCOMPARE(red.pixelColor(52, 32), QColor(Qt::red));
+        QTRY_COMPARE(cpu.compose(w, read).pixelColor(52, 32), QColor(Qt::red));
     }
     void decodedSceneSemantics() {
         QCOMPARE(shell::resolvePlane(-32767), 0);

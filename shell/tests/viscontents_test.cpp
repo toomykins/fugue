@@ -136,8 +136,10 @@ private slots:
         // A world and screen occurrence of one holder share assets, not coordinates.
         w.atoms[42].hasPos = true;
         QCOMPARE(scene.draw(w).size(), 4);
-        w.atoms[44].renderIdentity = 99;
-        QVERIFY(scene.draw(w).isEmpty());
+        w.atoms[44].renderIdentity = 99;  // no longer the one in the list: only the other is drawn, in both places
+        const auto rest = scene.draw(w);
+        QCOMPARE(rest.size(), 2);
+        for (const auto& sprite : rest) QCOMPARE(sprite.atom, 43u);
     }
     void namedMapHudVisIsolation() {
         auto w = world();
@@ -621,7 +623,7 @@ private slots:
         QVERIFY(w.vis.lists.empty());
         QCOMPARE(w.vis.pending(), size_t(0));
     }
-    void orderedTurfIngestRejectsUnsupportedMembers() {
+    void orderedTurfIngestLeavesOutUnknownMembers() {
         model::Session s;
         auto& w = s.worldMut();
         w = world();
@@ -642,7 +644,7 @@ private slots:
         QCOMPARE(w.vis.lists.at(key).members.size(), size_t(3));
         QCOMPARE(w.vis.lists.at(key).members[1].reference.kind, uint8_t(1));
         Scene scene;
-        QVERIFY(scene.draw(w).isEmpty());
+        QCOMPARE(scene.draw(w).size(), 1);  // the obj; the turf and the mob are not known
         bytes.resize(13);
         bytes[9] = bytes[10] = 255;
         bytes[11] = bytes[12] = 0;
@@ -743,6 +745,61 @@ private slots:
         QCOMPARE(both.north - alone.east, QPoint(0, -32));
         QCOMPARE(both.content, both.east);
         QCOMPARE(alone.content, alone.east);
+    }
+    // Something on a turf member that cannot be drawn does not take the others with it (vg's camera console on a door with
+    // an overlay the client was never told of).
+    void turfMemberContentsFailAlone() {
+        auto w = world();
+        w.atoms[42].x = w.atoms[42].y = 5;
+        w.tiles[{11, 11, 0}] = 2;
+        w.tiles[{12, 11, 0}] = 2;
+        QVERIFY(bind(w, 42, {{1, 11 * 20 + 11}, {1, 11 * 20 + 12}}));
+        w.appearances[7] = w.appearances[2];
+        w.appearances[7].fields.overlays = {999};
+        for (const uint32_t id : {43u, 44u, 45u}) {
+            auto& atom = w.atoms[id];
+            atom = w.atoms[43];
+            atom.hasPos = true;
+            atom.x = atom.y = 12;
+            atom.key = uint16_t(id);
+            atom.renderIdentity = id;
+        }
+        w.atoms[44].appid = 7;
+        Scene scene;
+        int turfs = 0;
+        std::vector<uint32_t> contents;
+        for (const auto& s : scene.draw(w))
+            if (s.visHit && s.visHit->turf)
+                ++turfs;
+            else if (s.visHit)
+                contents.push_back(s.visHit->target);
+        QCOMPARE(turfs, 2);
+        QCOMPARE(contents, (std::vector<uint32_t>{43, 45}));
+    }
+    // Things of one plane and layer on a turf member stack as they do on the turf itself: the highest id on top.
+    void turfMemberContentsStackLikeTheTurf() {
+        for (const bool indexed : {false, true}) {
+            auto w = world();
+            w.atoms[42].x = w.atoms[42].y = 5;
+            w.tiles[{11, 11, 0}] = 2;
+            QVERIFY(bind(w, 42, {{1, 11 * 20 + 11}}));
+            for (const uint32_t id : {44u, 43u, 45u}) {
+                auto& atom = w.atoms[id];
+                atom = w.atoms[43];
+                atom.hasPos = true;
+                atom.x = atom.y = 12;
+                atom.key = uint16_t(id);
+                atom.renderIdentity = id;
+            }
+            if (indexed)
+                for (const auto& [id, atom] : w.atoms) w.touched(id);
+            QCOMPARE(w.atomIndex().kept, indexed);
+            Scene scene;
+            std::vector<uint32_t> upwards;
+            for (const auto& s : scene.draw(w))
+                if (s.visHit && !s.visHit->turf) upwards.push_back(s.visHit->target);
+            QCOMPARE(upwards, (std::vector<uint32_t>{43, 44, 45}));
+        }
     }
     // What a menu entry for a vis member targets, against the picks MEASURED on stock DreamSeeker 516.1689
     // (tests/data/vismenu-world/stock.tsv part B, entry 1: the member itself). A verb ran on the member at its own place;
@@ -992,7 +1049,7 @@ private slots:
         QVERIFY(moved != first);
         QCOMPARE(first.size(), 8);
     }
-    void cyclesDepthAndUnsupportedFailWholeForest() {
+    void cyclesAndDepthFailWholeForestAndUnsupportedOnlyItself() {
         auto w = world();
         bind(w, 42, {{2, 43}});
         Scene scene;
@@ -1000,8 +1057,8 @@ private slots:
         bind(w, 43, {{2, 42}});
         QVERIFY(scene.draw(w).isEmpty());
         w.vis.erase(43);
-        bind(w, 42, {{2, 43}, {1, 99}});
-        QVERIFY(scene.draw(w).isEmpty());
+        bind(w, 42, {{2, 43}, {1, 99}});  // a turf that is not known
+        QCOMPARE(scene.draw(w).size(), 1);
         bind(w, 42, {{3, 43}});
         QVERIFY(scene.draw(w).isEmpty());
         bind(w, 42, {{2, 43}});

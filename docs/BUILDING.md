@@ -9,6 +9,9 @@ For Linux and macOS: a C++20 compiler (g++ 12 or newer, or a recent Xcode/Apple 
 * optional: libopenmpt, which plays tracker modules (MOD/S3M/XM/IT). Without it such music is refused with a line in
   `audio.log`.
 * optional: SDL3, which gives the client gamepad input. Without it the client builds and runs without gamepad support.
+* optional, Linux only: zstd, OpenSSL and libsodium, for joining OpenDream servers. Without one of them the build cannot
+  join such servers and `cmake` says what is missing (`-DFUGUE_OPENDREAM=ON` makes that an error, `OFF` leaves the part out).
+  Debian / Ubuntu: `libzstd-dev libssl-dev libsodium-dev`; Fedora: `libzstd-devel openssl-devel libsodium-devel`; Arch: `zstd openssl libsodium`.
 
 | Distribution | Install |
 |---|---|
@@ -26,14 +29,19 @@ The distribution must supply Qt 6.7+ and matching private headers. Older package
 on the host but `flatpak` (and Xvfb, for the tests):
 
 ```bash
-flatpak install --user flathub org.kde.Sdk//6.10 io.qt.qtwebengine.BaseApp//6.10
+flatpak install --user flathub org.kde.Sdk//6.11 io.qt.qtwebengine.BaseApp//6.11
 tools/sdk.sh build                 # configures build/ on first use; FUGUE_SDK_JOBS=N for more than 2 jobs
 tools/sdk.sh test -R '^shell_'     # ctest arguments; runs on one private Xvfb display the script starts on the host
 tools/sdk.sh shell                 # a shell in the SDK with the same environment
 ```
 
 It configures with `-DFUGUE_TEST_XVFB=OFF`, because the SDK has no Xvfb of its own, and runs WebEngine without
-Chromium's sandbox, as the Flatpak does. `FUGUE_SDK_BUILD` selects another build directory.
+the sandbox for web pages, which the shipped Flatpak has: it needs the session bus. The SDK has no libsodium, so configuring downloads and builds one release of it
+into the build directory, once. `FUGUE_SDK_BUILD` selects another build directory.
+
+Nothing the script starts can reach the desktop's session bus, so it cannot open links or the desktop's file dialogs. The
+tests use Qt's own file dialogs. A client run from `tools/sdk.sh shell` draws those of the platform theme (GTK's, say)
+itself, on the display that `DISPLAY` names. The shipped Flatpak uses the desktop's.
 
 On Linux, running the tests also requires Xvfb and Mesa's OpenGL (Debian/Ubuntu: `xvfb libgl1-mesa-dri libglx-mesa0`,
 Fedora: `xorg-x11-server-Xvfb mesa-dri-drivers`, Arch: `xorg-server-xvfb mesa`); see [Tests](#tests).
@@ -269,6 +277,11 @@ functions out among the N parts in declaration order, so every function runs in 
 function needs no registration. `ctest -R shell_entitymap` selects all parts; `fugue_tests entitymap` still runs
 the whole suite in one process.
 
+`ctest -R '^opendream_'` selects the suites for joining OpenDream servers. They exist only in a build that has that part
+(`cmake` says so when it has not), use the loopback and skip nothing. The tests play the server themselves: no OpenDream
+server takes part, so these suites do not show that a real one can be joined. `opendream/tests/odtest.sh` does, with a built
+OpenDream checkout and .NET 10.
+
 ### Test profiles
 
 CTest entries declare their requirements with these labels:
@@ -359,7 +372,7 @@ The manifest builds the release binary and bundles libopenmpt.
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user flathub org.kde.Sdk//6.10 org.kde.Platform//6.10 io.qt.qtwebengine.BaseApp//6.10
+flatpak install --user flathub org.kde.Sdk//6.11 org.kde.Platform//6.11 io.qt.qtwebengine.BaseApp//6.11
 flatpak-builder --user --install --force-clean --jobs=2 build-flatpak packaging/flatpak/io.github.toomykins.Fugue.yml
 flatpak run io.github.toomykins.Fugue
 ```
@@ -390,21 +403,22 @@ QT_ROOT_DIR=$HOME/Qt/6.11.3/gcc_64 packaging/appimage/build.sh out    # out/Fugu
 ```
 
 The script downloads linuxdeploy, its Qt plugin, appimagetool and the AppImage runtime at the versions and sha256 pinned in
-it, builds SDL3 (gamepads) into the client, bundles Qt (including `QtWebEngineProcess`, its resources and locales) and
-libopenmpt, and adds the launch hook
-`packaging/appimage/fugue-sandbox.sh`. The hook keeps Chromium's user-namespace sandbox on where the system allows it
-(an AppImage's mount is `nosuid`, so the setuid helper is not an option) and otherwise disables it for that run with a
-warning on stderr; `FUGUE_KEEP_SANDBOX=1` turns the fallback off.
+it, builds SDL3 (gamepads) into the client, and bundles Qt (including `QtWebEngineProcess`, its resources and locales) and
+libopenmpt.
 
-CI verifies the deployed application offscreen in clean Ubuntu, Debian and Fedora containers.
+Web pages run in Chromium's sandbox, which needs user namespaces: an AppImage's mount is `nosuid`, so the setuid helper is
+not an option. Where the system refuses them, Fugue does not start and says why. On systems that restrict them with AppArmor
+(Ubuntu since 23.10) its window offers to add a profile for the file, with an administrator's password (`app/websandbox.cpp`).
+
+CI verifies the deployed application offscreen in clean Ubuntu, Debian and Fedora containers, and the refusal and the
+profile on Ubuntu 24.04.
 
 ## Releases
 
 The version is set once, by `project(... VERSION)` in the top-level `CMakeLists.txt`. It becomes `FUGUE_VERSION`
 (`fugue_version.h`) and is what `fugue-qt --version`, the About box and the `fugue-version` winget answer report.
 Configuring fails unless `packaging/flatpak/*.metainfo.xml` has a `<release>` for that version. Pushing a `v*` tag
-makes CI build the Flatpak bundle and attach it to the GitHub release, then start the `Flatpak repository` workflow. The
-AppImage job is switched off until the web sandbox tiers land.
+makes CI build the packages and attach them to the GitHub release, then start the `Flatpak repository` workflow.
 
 The workflow runs `packaging/flatpak/publish-repo.sh`, which imports the latest release's bundle into a new repository,
 signs it, and deploys it to GitHub Pages at <https://toomykins.github.io/fugue/>. It needs the repository secret

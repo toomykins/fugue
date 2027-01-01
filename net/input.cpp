@@ -1,5 +1,6 @@
 #include "net/input.h"
 #include "net/textmacro.h"
+#include "net/upload.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
@@ -14,6 +15,7 @@ namespace {
 constexpr uint32_t kArgNum = 8, kArgText = 0x04, kArgNull = 0x80, kArgMessage = 0x800, kArgAnything = 0x1000;
 constexpr uint32_t kArgAtoms = 0x01 | 0x02 | 0x20;  // mob | obj | turf: a typed name, never a string
 constexpr uint32_t kArgCommandText = 0x10000;
+constexpr uint32_t kArgFile = 0x10, kArgIcon = 0x200, kArgSound = 0x400;
 constexpr uint8_t kFilterContents = 0x08, kFilterWorld = 0x10;  // `in usr`, `in world` (FilterKind on the Verb)
 constexpr uint8_t kFilterList = 0x40;                           // VerbArgSpec.filterKind for an `in <list>` clause
 // Verb flag 0x02 is `set src = ...` (not `in`); a turf / area src kind.
@@ -124,6 +126,9 @@ std::string argTypeName(uint32_t m) {
     if (m & 0x02) return "obj";
     if (m & 0x20) return "turf";
     if (m & 0x100) return "area";
+    if (m & kArgFile) return "'file'";
+    if (m & kArgIcon) return "icon";
+    if (m & kArgSound) return "sound";
     return "arg";
 }
 }  // namespace
@@ -311,6 +316,11 @@ bool InputModel::spaceCompletion(const std::string& line, std::string& out) cons
 // An `in <list>` argument whose value the server resolves (ListResolve, input.h).
 static bool resolvesThroughServer(const VerbArgSpec& a) {
     return a.filterKind == kFilterList && !(a.typeMask & (kArgText | kArgMessage | kArgNum));
+}
+// An argument the player picks a file for.
+static bool isFileArg(const VerbArgSpec& a) {
+    return (a.typeMask & (kArgFile | kArgIcon | kArgSound)) &&
+           !(a.typeMask & ~(kArgFile | kArgIcon | kArgSound | kArgNull)) && a.filterKind != kFilterList;
 }
 // A nullable argument the line ran out before goes out as null (tag 0, kind 0, ref 0xffff), unless the verb was started
 // from the stat panel (promptNull), which opens a dialog with a None button. A required argument after it still prompts.
@@ -1028,7 +1038,10 @@ ArgPrompt argPrompt(const MissingArg& m) {
         p.kind = ArgPrompt::Text;  // `as text in list` is a text box, not a list
     else if (a.typeMask & kArgNum)
         p.kind = ArgPrompt::Num;
-    else if (a.filterKind == kFilterList) {
+    else if (isFileArg(a)) {
+        p.kind = ArgPrompt::File;
+        p.types = a.typeMask;
+    } else if (a.filterKind == kFilterList) {
         p.kind = ArgPrompt::List;
         p.ordinal = a.filter;
     }
@@ -1166,6 +1179,22 @@ CommandResult InputModel::completeNull(const MissingArg& m, bool haveSelf, const
     std::vector<VerbArg> args = m.args;
     args.push_back(nullArg());
     return continueVerb(m.verb, m.src, m.line, std::move(args), m.index + 1, "", atoms, true);
+}
+
+CommandResult InputModel::completeFile(const MissingArg& m, uint32_t ordinal, const std::string& name,
+                                       const ArgResolver& atoms) {
+    CommandResult r;
+    if (m.index >= m.verb.args.size() || m.args.size() != m.index) {
+        r.error = m.verb.name + ": stale argument dialog";
+        return r;
+    }
+    VerbArg a;
+    a.tag = 0;
+    a.kind = kFileValueKind;
+    a.ref = ordinal;
+    std::vector<VerbArg> args = m.args;
+    args.push_back(a);
+    return continueVerb(m.verb, m.src, argDisplayLine(m, name, false), std::move(args), m.index + 1, "", atoms, true);
 }
 
 CommandResult InputModel::completeResolve(const ListResolve& rs, uint8_t kind, uint32_t value, bool haveSelf,

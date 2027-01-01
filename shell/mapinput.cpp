@@ -37,8 +37,8 @@ bool filteredInputPart(const MapSprite& s) {
     // A solid world atom (e.g. full-tile glass) owns its entire source
     // rectangle, including transparent pixels, even under a plane blur.
     const bool solid = s.mouseOpacity == 2 && s.kind == MapSprite::Entity && !s.imageIdentity && !s.visHit;
-    return planeInputPart(s) && (s.mouseOpacity == 1 || solid) && s.image.size() == QSize(32, 32) &&
-           s.blend <= 1 && s.renderSource.isEmpty() && s.renderTarget.isEmpty();
+    return planeInputPart(s) && (s.mouseOpacity == 1 || solid) && s.image.size() == QSize(32, 32) && s.blend <= 1 &&
+           s.renderSource.isEmpty() && s.renderTarget.isEmpty();
 }
 // A plane filter (vg's size-0 perception blur on every master) does not
 // change which original pixels own input. Ordinary transformed entity parts,
@@ -818,7 +818,7 @@ bool mapPointerCurrent(const MapPointer& p, const model::World& w, uint64_t sess
         const auto ap = w.appearances.find(hud->second);
         if (ap == w.appearances.end()) return c.screenLocMap.empty();
         const auto target = ScreenLoc::target(QString::fromStdString(ap->second.fields.screenLoc));
-        return target && target->map == QString::fromStdString(c.screenLocMap);
+        return target && target->on(QString::fromStdString(c.screenLocMap));
     };
     // A scope-only update need not change a HUD's membership/key. Old rendered
     // hits must not remain usable after that owner moves to a different MAP.

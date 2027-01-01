@@ -7,7 +7,7 @@ body:
     attributes:
       label: Fugue version
       description: The output of `fugue-qt --version`, or the version in the About dialog.
-      placeholder: fugue-qt 0.6.1
+      placeholder: fugue-qt 0.7.0
     validations:
       required: true
   - type: dropdown
@@ -16,6 +16,9 @@ body:
       label: How you run it
       options:
         - Flatpak
+        - AppImage
+        - Windows download
+        - macOS download
         - Linux, built from source
         - macOS, built from source
         - Other

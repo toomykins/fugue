@@ -18,11 +18,26 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "net/bytes.h"
 #include "net/rscstore.h"
 
 namespace fugue::net {
+
+// ftp(file) or run(file): a file for the player to keep.
+struct PlayerFile {
+    uint32_t id = 0;
+    std::string name;    // as the world gave it
+    std::string action;  // "ftp" or "run"
+    Bytes data;
+};
+enum class FileLoss { TooLarge, TooMany, Damaged, Stalled, CutOff };
+const char* lossText(FileLoss why);  // a clause for the player
+
+constexpr size_t kMaxPlayerFile = 128u << 20;   // the largest one accepted
+constexpr size_t kMaxPlayerFiles = 256u << 20;  // stated sizes of all that are arriving
+constexpr uint64_t kPlayerFileIdleMs = 120000;  // a slow connection needs a minute for one packet of 512 KB
 
 struct ResourceStats {
     uint64_t listEntries = 0;
@@ -34,7 +49,8 @@ struct ResourceStats {
         0;  // ordinals of batches DD answered PAST (content said a later batch was answered): declared again
     uint64_t offerMismatch = 0;  // load_rsc offers whose content answered a batch other than the positional guess
     uint64_t offers = 0;         // Resource offers seen (pkt 0)
-    uint64_t pulls = 0;          // pulls sent (must equal offers - the wedge rule)
+    uint64_t pulls = 0;          // pulls sent (offers must equal pulls + refused + empty files)
+    uint64_t refused = 0;        // offers of a file for the player answered "not wanted" instead of pulled
     uint64_t dataFrames = 0;
     uint64_t transfersDone = 0;
     uint64_t bundles = 0;         // transfers that were gzip bundles
@@ -55,12 +71,25 @@ public:
     using Log = std::function<void(const std::string&)>;
     ResourcePump(std::string storeDir, Send send, Log log, int64_t capBytes = 0);
 
+    // ftp(file) and run(file): the file goes to `keep` instead of into the store, or, when it was refused or did not
+    // arrive whole, its name and action go to `lost`. Without `keep` it is stored like any other.
+    using Keep = std::function<void(PlayerFile file)>;
+    using Lost = std::function<void(const std::string& name, const std::string& action, FileLoss why)>;
+    void setPlayerFiles(Keep keep, Lost lost) { keep_ = std::move(keep), lost_ = std::move(lost); }
+    using Saver = std::function<void(uint32_t id, const std::string& name, Bytes data)>;
+    void setSaver(Saver f) {
+        if (!f) return setPlayerFiles({}, {});
+        setPlayerFiles([f = std::move(f)](PlayerFile p) { f(p.id, p.name, std::move(p.data)); }, {});
+    }
+
     // ResourceList body: concatenated 5-byte [id u32 LE][kind u8]. Appends ordinals and queues declarations.
     void onResList(ByteSpan body);
     // Resource body (already decrypted under K_login).
     void onFrame(ByteSpan body);
     // Housekeeping: expire stale declarations and refill the window. Call at least ~1/s.
     void tick();
+    // The connection has ended: files for the player that were still arriving are lost.
+    void cutOff();
 
     const ResourceStats& stats() const { return st_; }
     const std::string& storeDir() const { return dir_; }
@@ -135,6 +164,7 @@ private:
     // the offer really answered is decided by content when the transfer completes (settle), never by position alone.
     struct Offer {
         std::string name, params;
+        std::string action;  // PlayerFile::action, "" for a resource
         uint8_t kind = 0;
         uint32_t size = 0;
         uint64_t guess = 0;
@@ -144,12 +174,17 @@ private:
     struct Xfer {
         Offer of;
         uint32_t total = 0;
+        size_t held = 0;                       // bytes in parts
         uint64_t lastMs = 0;                   // when the offer or the last data frame arrived
         std::map<uint32_t, Bytes> parts;       // packet number -> payload
         std::map<uint32_t, uint32_t> offsets;  // packet number -> byte offset
     };
     void pump();
     void finish(uint32_t rid, Xfer& x);
+    std::optional<FileLoss> refusal(uint32_t rid, uint32_t total, uint32_t size) const;
+    void finishPlayerFile(uint32_t rid, Xfer& x);
+    void lose(uint32_t rid, const Offer& of, FileLoss why, bool tellServer);
+    void closePlayerFile(uint32_t rid);
     bool verifiedForm(ByteSpan payload, uint32_t rid, const Offer& of, Bytes& out, uint32_t& idOut) const;
     bool storeFile(uint32_t id, ByteSpan data, const std::string& name);
     void declare(uint32_t ordinal, uint32_t id);
@@ -163,6 +198,8 @@ private:
     uint64_t nowMs() const;
 
     std::string dir_;
+    Keep keep_;
+    Lost lost_;
     std::unique_ptr<RscStore> rs_;
     Send send_;
     Log log_;
@@ -179,6 +216,8 @@ private:
     double bytesPerOrd_ = 0;  // EWMA of bundle bytes per declared ordinal (0 = nothing measured yet)
     std::function<uint64_t()> clock_;
     std::map<uint32_t, Xfer> xfers_;
+    // Player's files that ended: later packets of one are dropped until it is offered again.
+    std::deque<uint32_t> closed_;
     std::map<uint32_t, std::string> stored_;
     std::map<uint32_t, std::string> params_;  // verified id -> the whole-file offer's params
     std::vector<uint32_t> repushed_;

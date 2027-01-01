@@ -41,6 +41,9 @@ constexpr int kMaxDeclareAttempts = 4;
 // failed, so its ids are declared again instead of waiting forever. Pushes nobody declared are left alone.
 constexpr uint64_t kXferIdleMs = 15000;
 constexpr uint32_t kRecordIdKey = 0x45dd0ba6;  // enciphers the id of a bundle's ciphered record
+constexpr size_t kMaxPlayerTransfers = 16;     // files for the player that may be arriving at once; stock sends one
+constexpr uint32_t kMaxPlayerPackets = 4096;   // of one such file; stock's packets hold 0x7fe00 bytes
+constexpr size_t kMaxClosed = 256;             // ended files whose late packets are told apart
 constexpr size_t kMaxUnsettled = 64;           // unsettled batches kept for matching; the oldest beyond it is given up
 
 std::string cstr(ByteSpan b, size_t& p) {
@@ -49,7 +52,51 @@ std::string cstr(ByteSpan b, size_t& p) {
     if (p < b.size()) p++;  // terminator
     return s;
 }
+
+// PlayerFile::action of an offer with these params, "" when the file is not for the player.
+std::string playerAction(const std::string& params) {
+    constexpr std::string_view kTag = "##action=";
+    if (params.compare(0, kTag.size(), kTag)) return {};
+    const std::string a = params.substr(kTag.size(), params.find(';') - kTag.size());
+    return a == "ftp" || a == "run" ? a : std::string();
+}
+
+// [rid][ffffffff][flag][packet]: flag 0 asks for the file, 2 turns it down or ends it on the way.
+Bytes answer(uint32_t rid, uint8_t flag) {
+    Bytes b;
+    putLe32(b, rid);
+    putLe32(b, 0xffffffffu);
+    b.push_back(flag);
+    putLe32(b, 1);
+    return b;
+}
+
+// The packets' bytes by offset; leaves `parts` empty.
+Bytes joined(std::map<uint32_t, Bytes>& parts, std::map<uint32_t, uint32_t>& offsets) {
+    std::vector<uint32_t> order;
+    size_t size = 0;
+    for (auto& [pkt, bytes] : parts) order.push_back(pkt), size += bytes.size();
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return offsets[a] < offsets[b]; });
+    Bytes out;
+    out.reserve(size);
+    for (uint32_t k : order) {
+        out.insert(out.end(), parts[k].begin(), parts[k].end());
+        parts.erase(k);
+    }
+    return out;
+}
 }  // namespace
+
+const char* lossText(FileLoss why) {
+    switch (why) {
+        case FileLoss::TooLarge: return "it is larger than 128 MB";
+        case FileLoss::TooMany: return "too many files at once";
+        case FileLoss::Damaged: return "it arrived damaged";
+        case FileLoss::Stalled: return "it stopped arriving";
+        case FileLoss::CutOff: return "the connection ended";
+    }
+    return "";
+}
 
 ResourcePump::ResourcePump(std::string storeDir, Send send, Log log, int64_t capBytes)
     : dir_(std::move(storeDir)), send_(std::move(send)), log_(std::move(log)) {
@@ -224,6 +271,13 @@ void ResourcePump::tick() {
             settle(of, 0, 0);
             continue;
         }
+        if (!it->second.of.action.empty() && it->second.lastMs + kPlayerFileIdleMs < now) {
+            const uint32_t rid = it->first;
+            const Offer of = std::move(it->second.of);
+            it = xfers_.erase(it);
+            lose(rid, of, FileLoss::Stalled, true);
+            continue;
+        }
         ++it;
     }
     // An unanswered batch is abandoned once expiry plus the backoff for its attempts has passed, and its unstored ids are
@@ -259,6 +313,43 @@ void ResourcePump::tick() {
     pump();
 }
 
+// Why a file for the player is not asked for. Its packets are counted from the size stated: each holds something.
+std::optional<FileLoss> ResourcePump::refusal(uint32_t rid, uint32_t total, uint32_t size) const {
+    if (size > kMaxPlayerFile) return FileLoss::TooLarge;
+    if (total < 2 || total - 1 > std::min(size, kMaxPlayerPackets)) return FileLoss::Damaged;
+    size_t files = 1, bytes = size;
+    for (const auto& [id, x] : xfers_)
+        if (id != rid && !x.of.action.empty()) files++, bytes += x.of.size;
+    if (files > kMaxPlayerTransfers || bytes > kMaxPlayerFiles) return FileLoss::TooMany;
+    return std::nullopt;
+}
+
+void ResourcePump::closePlayerFile(uint32_t rid) {
+    std::erase(closed_, rid);
+    closed_.push_back(rid);
+    if (closed_.size() > kMaxClosed) closed_.pop_front();
+}
+
+// The transfer is gone already. `tellServer`: it may still be sending, or wait for an answer.
+void ResourcePump::lose(uint32_t rid, const Offer& of, FileLoss why, bool tellServer) {
+    closePlayerFile(rid);
+    if (tellServer && !send_(C2S::Resource, answer(rid, 2))) log_("resource: refusal send failed");
+    if (lost_) lost_(of.name, of.action, why);
+}
+
+void ResourcePump::cutOff() {
+    for (auto it = xfers_.begin(); it != xfers_.end();) {
+        if (it->second.of.action.empty()) {
+            ++it;
+            continue;
+        }
+        const uint32_t rid = it->first;
+        const Offer of = std::move(it->second.of);
+        it = xfers_.erase(it);
+        lose(rid, of, FileLoss::CutOff, false);
+    }
+}
+
 void ResourcePump::onFrame(ByteSpan p) {
     // Header: rid u32 | ffffffff | pkt u32 | total u32 | offset u32 ...
     if (p.size() < 20) {
@@ -279,11 +370,13 @@ void ResourcePump::onFrame(ByteSpan p) {
         size_t q = 22;
         of.name = cstr(p, q);
         of.params = cstr(p, q);
+        if (keep_) of.action = playerAction(of.params);
         st_.offers++;
+        std::erase(closed_, rid);
         // A load_rsc offer answers one whole ResourceDeclare, and DD answers in order, so the guess is the oldest batch
         // not yet answered, expired or not. When the bytes land, every batch unsettled then is a candidate too
         // (finish); settle() decides by content which one it was.
-        if (of.params.find("load_rsc") != std::string::npos) {
+        if (of.action.empty() && of.params.find("load_rsc") != std::string::npos) {
             Batch* g = nullptr;
             for (Batch& b : out_)
                 if (!b.answered) {
@@ -298,19 +391,39 @@ void ResourcePump::onFrame(ByteSpan p) {
                 of.cands.push_back(std::move(c));
             }
         }
+        if (!of.action.empty()) {
+            // An empty file has no packets, and nobody waits for an answer. Its id says that it is one.
+            if (total == 1 && !of.size && rid == resId({})) {
+                keep_({rid, of.name, of.action, {}});
+                return;
+            }
+            if (const auto why = refusal(rid, total, of.size)) {
+                st_.refused++;
+                if (auto it = xfers_.find(rid); it != xfers_.end()) {
+                    const Offer was = std::move(it->second.of);
+                    xfers_.erase(it);
+                    settle(was, 0, 0);
+                }
+                lose(rid, of, *why, true);
+                pump();
+                return;
+            }
+        }
         // Offered again while it is arriving: keep the packets that are here, as the server may not send them twice.
         Xfer& x = xfers_[rid];
         if (x.total != total) x = Xfer{};
         x.of = std::move(of);
         x.total = total;
         x.lastMs = lastWireMs_;
-        // Answer immediately: pull packet 1. 13 bytes: rid | ffffffff | 00 | next u32.
-        Bytes req;
-        putLe32(req, rid);
-        putLe32(req, 0xffffffffu);
-        req.push_back(0);
-        putLe32(req, 1);
-        if (send_(C2S::Resource, req))
+        if (!x.of.action.empty() && x.held > x.of.size) {
+            const Offer was = std::move(x.of);
+            xfers_.erase(rid);
+            st_.refused++;
+            lose(rid, was, FileLoss::Damaged, true);
+            return;
+        }
+        // Answer immediately: pull packet 1.
+        if (send_(C2S::Resource, answer(rid, 0)))
             st_.pulls++;
         else
             log_("resource: pull send failed");
@@ -320,32 +433,37 @@ void ResourcePump::onFrame(ByteSpan p) {
     st_.dataFrames++;
     uint32_t offset = le32(&p[16]);
     auto it = xfers_.find(rid);
+    if (it == xfers_.end() && std::find(closed_.begin(), closed_.end(), rid) != closed_.end()) return;
     if (it == xfers_.end()) {  // data with no offer on this end (raced): make a shell, total from the header
         it = xfers_.emplace(rid, Xfer{}).first;
         it->second.total = total;
     }
     Xfer& x = it->second;
     x.lastMs = lastWireMs_;
+    const size_t size = p.size() - 20;
+    const auto had = x.parts.find(pkt);
     bool bad = false;
     if (total > 0 && pkt >= total)
         bad = true;
     else if (x.total != 0 && total != 0 && x.total != total)
         bad = true;
-    else if (auto d = x.parts.find(pkt);
-             d != x.parts.end() &&
-             (d->second.size() != p.size() - 20 || !std::equal(d->second.begin(), d->second.end(), p.begin() + 20)))
-        bad = true;
+    else if (had != x.parts.end())
+        bad = had->second.size() != size || !std::equal(had->second.begin(), had->second.end(), p.begin() + 20);
+    else if (!x.of.action.empty())
+        bad = !size || uint64_t(offset) + size > x.of.size || x.held + size > x.of.size;
     if (bad) {
         st_.protocolErrors++;
         log_("resource " + hexEncode(ByteSpan(p.data(), 4)) + ": inconsistent packet " + std::to_string(pkt) + "/" +
              std::to_string(total) + ", transfer dropped");
         Offer of = std::move(x.of);
         xfers_.erase(it);
+        if (!of.action.empty()) lose(rid, of, FileLoss::Damaged, true);
         settle(of, 0, 0);  // its batch is not coming: free the slot. Its files are lost.
         pump();
         return;
     }
     if (x.total == 0) x.total = total;
+    if (had == x.parts.end()) x.held += size;
     x.parts[pkt] = Bytes(p.begin() + 20, p.end());
     x.offsets[pkt] = offset;
     // Complete when packets 1..total-1 have all arrived (reassembly is by BYTE OFFSET, not arrival order).
@@ -559,8 +677,21 @@ void ResourcePump::settle(const Offer& of, uint64_t matched, size_t payloadBytes
     }
 }
 
+void ResourcePump::finishPlayerFile(uint32_t rid, Xfer& x) {
+    Bytes data = joined(x.parts, x.offsets);
+    if (resId(data) != rid) data = decodeResource(data, rid);
+    if (data.size() != x.of.size || resId(data) != rid) {
+        st_.unverified++;
+        return lose(rid, x.of, FileLoss::Damaged, false);
+    }
+    closePlayerFile(rid);
+    if (known_.count(rid)) storeFile(rid, data, x.of.name);
+    keep_({rid, x.of.name, x.of.action, std::move(data)});
+}
+
 void ResourcePump::finish(uint32_t rid, Xfer& x) {
     st_.transfersDone++;
+    if (!x.of.action.empty()) return finishPlayerFile(rid, x);
     if (x.of.params.find("load_rsc") != std::string::npos)  // the guess first, then every batch unsettled now
         for (const Batch& b : out_) {
             if (b.seq == x.of.guess) continue;
@@ -568,12 +699,7 @@ void ResourcePump::finish(uint32_t rid, Xfer& x) {
             for (const Decl& d : b.decls) c.ids.push_back(d.id);
             x.of.cands.push_back(std::move(c));
         }
-    std::vector<uint32_t> order;
-    for (auto& kv : x.parts) order.push_back(kv.first);
-    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return x.offsets[a] < x.offsets[b]; });
-    Bytes payload;
-    for (uint32_t k : order) payload.insert(payload.end(), x.parts[k].begin(), x.parts[k].end());
-
+    const Bytes payload = joined(x.parts, x.offsets);
     Bytes plain;
     uint32_t id = 0;
     if (verifiedForm(payload, rid, x.of, plain, id)) {

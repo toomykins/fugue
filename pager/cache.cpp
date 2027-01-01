@@ -1,4 +1,5 @@
 #include "pager/cache.h"
+#include "pager/opendream.h"
 #include "platform/file.h"
 #include <filesystem>
 #include <algorithm>
@@ -120,16 +121,37 @@ CachePlan planClearCache() {
         if (!regularSize(it.path, &it.bytes)) continue;
         it.files = 1;
         it.what = "Saved sign-in for " + n.substr(9);
+        it.signIn = AccountKind::Byond;
         p.items.push_back(it);
     }
-    if (std::string g = guestChoicePath(); !g.empty()) {
+    for (const AccountType* t : accountTypes()) {
         CacheItem it;
-        it.path = g;
-        if (regularSize(g, &it.bytes)) {
+        it.path = guestChoicePath(t->kind);
+        if (it.path.empty() || !regularSize(it.path, &it.bytes)) continue;
+        it.files = 1;
+        it.what = "Remembered \"Play as guest\" choice";
+        if (t->kind != AccountKind::Byond) it.what += std::string(" for ") + t->name;
+        p.items.push_back(it);
+    }
+    if (std::string a = ss14AccountPath(); !a.empty()) {
+        CacheItem it;
+        it.path = a;
+        if (regularSize(a, &it.bytes)) {
             it.files = 1;
-            it.what = "Remembered \"Play as guest\" choice";
+            it.what = "Saved SS14 sign-in for " + ss14AccountName();
+            it.signIn = AccountKind::Ss14;
+            it.ends = accountType(AccountKind::Ss14).status({}).state == AccountState::SignedIn;
             p.items.push_back(it);
         }
+    }
+    if (std::string d = openDreamDir(); !d.empty()) {
+        CacheItem it;
+        it.path = d;
+        it.what = "Files of OpenDream servers";
+        webUsage(d, it.files, it.bytes);
+        uint64_t own = 0;
+        if (regularSize(ss14AccountPath(), &own)) it.files--, it.bytes -= own;
+        if (it.files) p.items.push_back(it);
     }
     if (std::string r = rscDir(); !r.empty()) {
         CacheItem it;
@@ -171,6 +193,8 @@ std::string describeClearCache(const CachePlan& p) {
         o += "\n    " + i.path + "\n";
     }
     if (!p.empty()) o += "\nTotal: " + humanBytes(p.bytes()) + ".\n";
+    if (std::ranges::any_of(p.items, &CacheItem::ends))
+        o += "\nFugue also signs out at the Space Station 14 account service, where that sign-in would stay valid.\n";
     o += "\nKept: your saved servers and settings (pager.json). A removed sign-in means signing in again; removed "
          "resources "
          "download again when you next join; cleared "
@@ -184,6 +208,7 @@ CachePlan clearCache(std::string* err) {
         if (err && err->empty()) *err = m;
     };
     for (auto& it : plan.items) {
+        if (it.signIn == AccountKind::Ss14) continue;
         if (it.path == rscDir()) {
             uint64_t f = 0, b = 0, nsz = 0, left = 0;
             const bool names = regularSize(it.path + "/names", &nsz);
@@ -196,6 +221,23 @@ CachePlan clearCache(std::string* err) {
             net::RscStore::usage(it.path, lf, lb);
             if (lf) fail("could not remove " + std::to_string(lf) + " files under " + it.path);
             if (f) done.items.push_back(CacheItem{it.what, it.path, f, b});
+            continue;
+        }
+        if (it.path == openDreamDir()) {
+            std::error_code ec;
+            std::vector<std::filesystem::path> entries;
+            for (std::filesystem::directory_iterator d(it.path, ec), dend; !ec && d != dend; d.increment(ec))
+                if (!d->path().filename().string().starts_with("ss14-account")) entries.push_back(d->path());
+            bool left = false;
+            for (const auto& e : entries) {
+                std::error_code rm;
+                std::filesystem::remove_all(e, rm);
+                left |= bool(rm);
+            }
+            if (left)
+                fail("could not remove all files under " + it.path);
+            else
+                done.items.push_back(it);
             continue;
         }
         if (it.path == webDir()) {

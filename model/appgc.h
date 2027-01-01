@@ -35,7 +35,9 @@ constexpr int kAppGiveUp = 3;            // ... up to this many times; then the 
 
 // Every appearance id a held reference names, closed over the overlays / underlays of the appearances that are present.
 // Over-approximates on purpose: an id named by a reference this misses would be erased and never asked for.
-void collectAppearanceRoots(const Session& s, std::unordered_set<uint32_t>& roots);
+// `absent` gets the roots that are not defined.
+void collectAppearanceRoots(const Session& s, std::unordered_set<uint32_t>& roots,
+                            std::vector<uint32_t>* absent = nullptr);
 
 class AppearanceGc {
 public:
@@ -49,10 +51,11 @@ public:
     size_t asksTotal() const { return asksTotal_; }
 
 private:
-    void collect(Session& s, std::vector<ResyncFrame>& out);
+    void collect(Session& s, const std::unordered_set<uint32_t>& roots, std::vector<ResyncFrame>& out);
     bool on_ = fromEnv();
     uint64_t lastGcTick_ = 0, lastScanTick_ = 0, gcApps_ = 0;
     size_t erasedTotal_ = 0, asksTotal_ = 0;
+    std::unordered_set<uint32_t> held_;                   // the roots of the last scan
     std::unordered_set<uint32_t> suspect_;                // referenced and absent at the last scan
     std::set<uint32_t> goneIds_;                          // asked kAppGiveUp times and never answered
     std::map<uint32_t, std::pair<uint64_t, int>> asked_;  // id -> tick of the last AppearancePoll, times sent

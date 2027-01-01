@@ -51,6 +51,8 @@ struct SessionConfig {
     // Login and CertAnswer body.
     Bytes accountRecord;
     std::string accountLabel;  // the ckey: the log label and the cauth.txt entry name (net/cauth.h)
+    // Makes the Login body of the server's nonce and the guest credential, for a server that has agreed on another one.
+    std::function<Bytes(const Bytes& nonce, const Bytes& guest)> guestLogin;
     // Hub login certificate, for an account login on a hub-registered server. Such a server answers the Login with a
     // CertChallenge and initialises the world only after a CertAnswer carrying a token the BYOND hub mints for this
     // session. net/ talks only to the game socket, so the caller supplies both halves (pager/hubcert.h wireHubCert):
@@ -103,8 +105,11 @@ public:
     // Connects, handshakes, logs in (as a guest, or with accountRecord) and sends the post-login frames. Returns "" or an error.
     std::string connectAndLogin();
     // After stats().rebootRequested: handshakes and logs in again on the same connection, as the stock client does when
-    // the world reboots. stats() start over. Returns "" or an error.
-    std::string relogin();
+    // the world reboots. stats() start over. Returns "" or an error. DreamDaemon answers at once, as its Reboot
+    // goes out with the new world up; `within` sends that first and answers when the world is loaded, so this waits up
+    // to kReloginWaitMs. `stop`, asked several times a second, ends the wait.
+    static constexpr int kReloginWaitMs = 5 * 60 * 1000;
+    std::string relogin(const std::function<bool()>& stop = {});
     // Pump frames for `duration` (or until the server closes). Returns when done; the socket stays open.
     void run(std::chrono::milliseconds duration);
     // run()'s poll() timeout for `left` of its budget: whole ms rounded up, at most 100, never negative. poll() treats
@@ -164,7 +169,8 @@ private:
         if (log_) log_(s);
     }
     bool readFrameBlocking(Frame& out, int timeoutMs);
-    std::string readHandshakeReply(const Handshake& hs, HandshakeReply& hr);  // sets key_
+    std::string noHandshakeReply() const;
+    std::string takeHandshakeReply(const Handshake& hs, const Frame& reply, HandshakeReply& hr);  // sets key_
     std::string login(const HandshakeReply& hr);
     void pace(int lo, int hi);
     void answerCertChallenge(uint8_t flag);

@@ -217,7 +217,7 @@ std::shared_ptr<const VisibilityFrame> MapVisibility::prepare(const model::World
         input.window = QRect(next->eye.x() - w.bounds.lightW / 2, next->eye.y() - w.bounds.lightH / 2, w.bounds.lightW,
                              w.bounds.lightH)
                            .intersected(buffered);
-        // A radius-6 emitter reaches five tiles away. Only the captured source
+        // A radius-6 emitter reaches five tiles away. Only the source
         // window counts, including its off-screen margin, not the larger cache.
         input.cells = next->cells.united(next->cells.adjusted(-5, -5, 5, 5).intersected(input.window));
         const auto count = size_t(input.cells.width()) * input.cells.height();

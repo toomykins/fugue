@@ -37,6 +37,8 @@ enum Type : uint16_t {
     ImageModify = 0x0035,       // an /image in client.images changes
     CertAck = 0x0036,           // the server accepts the CertAnswer; the session cipher is re-keyed
     Timing = 0x0037,            // [tick ms u32][client frame ms u32]
+    Upload = 0x0028,            // asks for a part of a file the player gave, or refuses it (net/upload.h)
+    UploadDone = 0x0029,        // [u32]: that file's place in the ResourceList
     ClientAppearance = 0x0038,  // the client's own appearance (mouse pointer icons)
     ResolveReply = 0x0039,      // [kind u8][value u32][u32]: the value a ListResolve / InputResolve names
     MouseSubs = 0x003b,         // which mouse procs the world defines, and other client flags
@@ -91,6 +93,7 @@ enum Type : uint16_t {
     Keepalive = 0x0016,         // empty: sent every 1000 WorldState frames
     WorldRefresh = 0x0019,      // empty: asks for the whole world, sent once after the first SelfRef
     Login = 0x001a,             // the login credential (guest or account record)
+    Upload = 0x0028,            // a file the player gives the world: offer and data (net/upload.h)
     CertAnswer = 0x0036,        // the hub-minted answer to S2C::CertChallenge
     ListResolve = 0x0039,       // asks which value an `in <list>` argument's text names
     ResourceDeclare = 0x003c,   // declares the resource ordinals the client wants

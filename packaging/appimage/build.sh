@@ -4,7 +4,7 @@
 #   QT_ROOT_DIR=/path/to/Qt/6.11.3/gcc_64 packaging/appimage/build.sh [outdir]      (run from anywhere)
 #
 # Needs a Qt 6 with WebEngine, WebChannel and ShaderTools (the CI job uses aqtinstall's 6.11.3 on ubuntu-22.04, so the
-# image's glibc floor is 2.35), plus the build prerequisites of docs/BUILDING.md and libopenmpt-dev. Work files go under
+# image's glibc floor is 2.35), plus the build prerequisites of docs/BUILDING.md, libopenmpt-dev, libzstd-dev, libssl-dev and libsodium-dev. Work files go under
 # $WORK (default <outdir>/work); downloaded tools are checked against the sha256 pinned below.
 set -euo pipefail
 
@@ -60,20 +60,16 @@ build="$work/build"
 appdir="$work/AppDir"
 rm -rf "$appdir"
 cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$qt;$sdl" \
-  -DFUGUE_RELEASE=ON -DFUGUE_OPENMPT=ON -DFUGUE_GAMEPAD=ON -DFUGUE_COMPILE_JOBS="${FUGUE_COMPILE_JOBS:-2}" \
+  -DFUGUE_RELEASE=ON -DFUGUE_OPENMPT=ON -DFUGUE_GAMEPAD=ON -DFUGUE_OPENDREAM=ON -DFUGUE_COMPILE_JOBS="${FUGUE_COMPILE_JOBS:-2}" \
   -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build "$build" --target fugue-qt -j"${FUGUE_COMPILE_JOBS:-2}"
 DESTDIR="$appdir" cmake --install "$build"
 
-# The AppRun hook decides about Chromium's sandbox at launch (see the file).
-mkdir -p "$appdir/apprun-hooks"
-install -m644 "$here/fugue-sandbox.sh" "$appdir/apprun-hooks/fugue-sandbox.sh"
-
 id=io.github.toomykins.Fugue
 export QMAKE="$qt/bin/qmake"
 export LD_LIBRARY_PATH="$qt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# Wayland sessions need the Wayland platform plugins; the xcb one is always deployed.
-export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so;libqoffscreen.so"   # offscreen: the CI smoke test
+# Wayland sessions need the Wayland platform plugin; the xcb one is always deployed.
+export EXTRA_PLATFORM_PLUGINS="libqwayland.so;libqoffscreen.so"   # offscreen: the CI smoke test
 export EXTRA_QT_PLUGINS="wayland-decoration-client;wayland-graphics-integration-client;wayland-shell-integration;xcbglintegrations;tls"
 ( cd "$work" && ./linuxdeploy-x86_64.AppImage --appdir "$appdir" --plugin qt \
     --executable "$appdir/usr/bin/fugue-qt" \

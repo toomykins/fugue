@@ -4,6 +4,7 @@
 #include <cmath>
 #include <memory>
 #include <QApplication>
+#include <QDesktopServices>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
@@ -13,6 +14,7 @@
 #include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QWebEngineProfile>
@@ -98,6 +100,15 @@ static Http get(const QString& url, const QByteArray& host = {}) {
     delete r;
     return h;
 }
+
+// Stands in for the desktop's browser (QDesktopServices::setUrlHandler).
+class LinkSink : public QObject {
+    Q_OBJECT
+public:
+    QList<QUrl> urls;
+public slots:
+    void open(const QUrl& url) { urls << url; }
+};
 
 class BrowseTest : public QObject {
     Q_OBJECT
@@ -264,6 +275,32 @@ private slots:
         QCOMPARE(get(origin.urlFor("[0xc000002]") + "?state=crowbar&dir=2&movement=false&frame=1").body, drawn.body);
         QCOMPARE(asked.size(), 2);  // answered once, served from the store after that
     }
+    // browse_rsc(file) without a name, of a file that changed while the server ran: both are in the ResourceList, and the
+    // cache may give either one first.
+    void theLastOfTwoFilesOfOneName_data() {
+        QTest::addColumn<QString>("steps");  // digit: that file lands; d and digit: its record
+        QTest::newRow("old first") << "12d2";
+        QTest::newRow("new first") << "21d2";
+        QTest::newRow("old after the record") << "2d21";
+        QTest::newRow("new after the record") << "1d22";
+        QTest::newRow("both had one") << "21d1d2";
+        QTest::newRow("both had one, and land later") << "d1d221";
+    }
+    void theLastOfTwoFilesOfOneName() {
+        QFETCH(QString, steps);
+        BrowseRscStore st;
+        for (int i = 0; i < steps.size(); i++) {
+            const bool record = steps[i] == 'd';
+            const auto id = uint32_t(steps[i += record].digitValue());
+            if (record)
+                st.declare("", id);
+            else
+                st.put(id, "js/chat.js", id == 1 ? "old" : "new");
+        }
+        std::string bytes;
+        QVERIFY(st.get("chat.js", bytes));
+        QCOMPARE(bytes, std::string("new"));
+    }
     void browserResourceLimits() {
         BrowseRscStore st;
         std::string bytes;
@@ -316,7 +353,7 @@ private slots:
         R* u3 = fire("missing3.png");  // a third unknown name: not held
         QVERIFY(QTest::qWaitFor([&] { return u3->ms >= 0; }, 3000));
         QCOMPARE(status(u3), 404);
-        QVERIFY2(u3->ms < 300, qPrintable(QString::number(u3->ms)));
+        QVERIFY(u1->ms < 0 && u2->ms < 0);  // answered while the others were held
         st->declare("a.css", 10);
         st->declare("b.css", 11);
         st->declare("c.css", 12);
@@ -550,8 +587,13 @@ private slots:
     }
     void aPageCannotTakeThePaneToAForeignSite() {
         BrowserPane* p = host->paneFor("pop2");
+        LinkSink desktop;
+        QDesktopServices::setUrlHandler("https", &desktop, "open");
+        const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
         ev(p, "location = 'https://example.invalid/'");
+        QTRY_VERIFY(!desktop.urls.isEmpty());
         QTest::qWait(400);
+        QCOMPARE(desktop.urls, QList<QUrl>{QUrl("https://example.invalid/")});  // the desktop's browser gets it, once
         QCOMPARE(p->url().host(), QString("127.0.0.1"));
         QCOMPARE(evs(p, "document.getElementById('out').textContent").isEmpty(), false);
     }

@@ -11,16 +11,21 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QVBoxLayout>
+#include <QWebEngineNewWindowRequest>
 #include <QWebEngineProfile>
 #include <QWebEngineSettings>
 #include <QWidget>
 #include <cstdio>
+#include "shell/pagecall.h"
+#include "shell/pagefiles.h"
 
 namespace fugue::shell {
 
 namespace {
 constexpr int kPopupW = 480, kPopupH = 600;  // stock DreamSeeker's default size for a browse window
+constexpr QSize kMinPageWindow(100, 100);    // for a window that a page opens
 
 class PopupWidget : public QWidget {
     Q_OBJECT
@@ -75,6 +80,7 @@ BrowseHost::BrowseHost(QWidget* anchor, QObject* parent) : QObject(parent), anch
     // Stock DreamSeeker's embedded browser has no autoplay gate. vg's jukebox calls play() without a user gesture,
     // which Chromium refuses silently, so every page may start media without one.
     profile_->settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
+    pageFiles_ = new PageFiles(profile_, this);
     origin_ = new LocalOrigin(store_, this);
     if (QCoreApplication* app = QCoreApplication::instance())
         connect(app, &QCoreApplication::aboutToQuit, this, [this] { quitting_ = true; });
@@ -95,7 +101,11 @@ BrowseHost::BrowseHost(QWidget* anchor, QObject* parent) : QObject(parent), anch
     LOGB("local origin %s (listening=%d)\n", origin_->base().left(40).toUtf8().constData(), origin_->listening());
 }
 
+void BrowseHost::setFileSaver(FileSaver* saver) { pageFiles_->setSaver(saver); }
+
 BrowseHost::~BrowseHost() {
+    PageCall::keepProfile(profile_);
+    delete pageFiles_;  // ends what still arrives, before the panes and the profile go
     // Every popup this host made, including one close() only hid, must be gone before the profile.
     for (auto it = slots_.begin(); it != slots_.end(); ++it)
         if (it->popup) it->popup->disconnect(this);
@@ -126,6 +136,9 @@ BrowserPane* BrowseHost::makePane(QWidget* parent) {
 void BrowseHost::wire(BrowserPane* p) {
     int id = nextPane_++;
     p->attachOrigin(origin_, id);
+    p->choose = [files = QPointer<PageFiles>(pageFiles_), p](bool several, const QStringList& accept) {
+        return files ? files->choose(p, several, accept) : QStringList();
+    };
     panes_[id] = p;
     // Ctrl+F opens the find bar only when the world sets browser-options `find` (bit 2), as in DreamSeeker 516.
     QPointer<BrowseHost> self(this);
@@ -136,6 +149,8 @@ void BrowseHost::wire(BrowserPane* p) {
         if (!js.isEmpty()) p->page()->runJavaScript(js);
     });
     connect(p, &BrowserPane::topicQuery, this, [this](const QString& href) { topicFrom(href); });
+    connect(p, &BrowserPane::opensWindow, this,
+            [this, p](QWebEngineNewWindowRequest& request) { openForPage(p, request); });
     connect(p, &BrowserPane::becameReady, this, [this, p] {
         LOGB("page READY: %s (%d queued calls run)\n", p->name.toUtf8().constData(), p->callsRun());
         if (p == chatPane_) {
@@ -186,6 +201,30 @@ static bool looksLikeChat(const QString& name, const QString& html) {
 // A blank popup title is one space, not "": Qt publishes an empty title as the application name in _NET_WM_NAME,
 // where stock DreamSeeker's untitled popup shows nothing at all.
 static void setPopupTitle(QWidget* w, const QString& t) { w->setWindowTitle(t.isEmpty() ? QStringLiteral(" ") : t); }
+
+// window.open('') of a page: an empty window for the page to write in, as vg's chat does with its log. Only the player
+// closes it, or the page itself; the world has no name for it.
+void BrowseHost::openForPage(BrowserPane* opener, QWebEngineNewWindowRequest& request) {
+    const QUrl url = request.requestedUrl();
+    if (!url.isEmpty() && url.scheme() != "about") return;
+    if (!request.isUserInitiated() || !PageCall::allowed(opener)) return;
+    auto* w = new PopupWidget(anchor_, Qt::Dialog | Qt::WindowCloseButtonHint);
+    w->setAttribute(Qt::WA_DeleteOnClose);
+    auto* lay = new QVBoxLayout(w);
+    lay->setContentsMargins(0, 0, 0, 0);
+    BrowserPane* pane = makePane(w);
+    lay->addWidget(pane);
+    const QSize asked = request.requestedGeometry().size();
+    w->resize(asked.isEmpty() ? QSize(kPopupW, kPopupH)
+                              : asked.expandedTo(kMinPageWindow).boundedTo(anchor_->screen()->availableSize()));
+    setPopupTitle(w, {});
+    connect(pane, &QWebEngineView::titleChanged, w,
+            [w, pane](const QString& t) { setPopupTitle(w, popupTitle(t, pane->url())); });
+    connect(pane->page(), &QWebEnginePage::windowCloseRequested, w, &QWidget::close);
+    request.openIn(pane->page());
+    w->show();
+    LOGB("a window for a page of \"%s\"\n", opener->name.toUtf8().constData());
+}
 
 void BrowseHost::open(const QString& name0, const QString& params, const QString& html, quint64 skinRevision) {
     if (skinRevision == ~quint64(0)) skinRevision = live_ ? live_->propertyRevision() : 0;
@@ -310,10 +349,10 @@ void BrowseHost::open(const QString& name0, const QString& params, const QString
     if (!p.resizable()) w->setFixedSize(W, H);  // can_resize=0 pins min and max
     if (p.posSet) w->move(p.x, p.y);
     // The page title and a world winset of `title` both set the title bar; the last writer wins.
-    connect(s.pane->page(), &QWebEnginePage::titleChanged, w, [this, w, name, pg = s.pane->page()](const QString& t) {
+    connect(s.pane, &QWebEngineView::titleChanged, w, [this, w, name, pane = s.pane](const QString& t) {
         auto slot = slots_.constFind(name);
         if (slot == slots_.constEnd() || slot->popup != w) return;
-        const QString title = popupTitle(t, pg->url());
+        const QString title = popupTitle(t, pane->url());
         setPopupTitle(w, title);
         if (live_) live_->setPopupTitle(name.toStdString(), title.toStdString());
     });
@@ -440,7 +479,7 @@ void BrowseHost::close(const QString& name) {
         LOGB("close(\"%s\"): popup closed\n", name.toUtf8().constData());
     } else if (it->pane) {
         it->pane->name.clear();
-        it->pane->setUrl(QUrl("about:blank"));
+        it->pane->clearPage();
         if (it->pane == chatPane_) chatPane_ = nullptr;
         LOGB("close(\"%s\"): docked control cleared\n", name.toUtf8().constData());
     }
@@ -793,6 +832,9 @@ QString BrowseHost::handleCall(BrowserPane* from, const model::ByondUrl& u) {
     }
     if (u.path == "__ready") {
         if (from) from->markReady();
+        return {};
+    } else if (u.path == "__fileTooLarge") {
+        if (from) pageFiles_->refuseTooLarge(from, QString::fromStdString(u.get("name")));
         return {};
     } else if (u.path == "winget") {
         QString cb = QString::fromStdString(u.get("callback"));

@@ -160,7 +160,7 @@ QImage TurfMap::paintRegion(const model::World& w, int tile) {
                         }
                     }
                 }
-                painter.drawImage(origin + QPoint(0, tile - frame.height()), frame);
+                painter.drawImage(origin + QPoint(fields.iconW, tile - frame.height() - fields.iconZ), frame);
             }
         }
         for (uint32_t child : fields.overlays) draw(child, origin, ordinal, dir);

@@ -1,13 +1,12 @@
 #include "pager/ui/pagerwindow.h"
+#include "pager/opendream.h"
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDialog>
 #include <QFontDatabase>
-#include <QComboBox>
 #include <QFormLayout>
-#include <QGridLayout>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -19,89 +18,29 @@
 #include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QSystemTrayIcon>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextDocument>
 #include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
-#include "account/records.h"
 #include "fugue_version.h"
 #include "pager/cache.h"
 #include "pager/launch.h"
 #include "pager/target.h"
+#include "pager/ui/accountrow.h"
 #include "pager/ui/icons.h"
+#include "pager/ui/look.h"
+#include "pager/ui/signindialog.h"
 
 namespace fugue::pager {
 namespace {
 QString Q(const std::string& s) { return QString::fromStdString(s); }
-const char* kOk = "#5fd07f";
-const char* kBad = "#ff6b5e";
-const char* kDim = "#9a9a9a";
-const char* kLink = "#6ea8ff";
-
-// The look follows the stock 516 pager: black panes, dark-grey bars, white bold text, blue pill buttons with a
-// top-light gradient, thin grey row separators.
-const char* kStyle = R"(
-#pager { background:#2b2b2b; }
-#pager QWidget { color:white; }
-#pager QLabel { background:transparent; }
-QWidget#bar { background:#2b2b2b; }
-QWidget#homepane, QWidget#gamepane { background:#000000; }
-QFrame#sep { background:#3a3a3a; min-height:1px; max-height:1px; border:none; }
-QPushButton[pill="true"], QToolButton[iconbtn="true"] {
-  color:white; font-weight:bold; border:1px solid #1d3f8a; border-radius:7px; padding:2px 9px;
-  background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #6f9cf0, stop:0.5 #3d6fd8, stop:1 #2c58b8);
-}
-QPushButton[pill="true"]:hover, QToolButton[iconbtn="true"]:hover {
-  background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #86b0ff, stop:0.5 #4f80ea, stop:1 #3466cc);
-}
-QPushButton[pill="true"]:pressed, QToolButton[iconbtn="true"]:pressed, QToolButton[iconbtn="true"]:checked { background:#244a9c; }
-QPushButton[pill="true"]:disabled { color:#8c8c8c; border-color:#444; background:#464646; }
-QPushButton[pill="true"]::menu-indicator, QToolButton[iconbtn="true"]::menu-indicator { image:none; width:0; }
-QToolButton[iconbtn="true"] { border-radius:3px; padding:1px; }
-#pager QPushButton[link="true"], QDialog QPushButton[link="true"] { color:#6ea8ff; background:transparent; border:none; padding:0; font-weight:normal; }
-QPushButton[link="true"]:hover { text-decoration:underline; }
-#pager QPushButton[link="true"]:disabled { color:#777; }
-QLineEdit { background:#3a3a3a; color:white; border:1px solid #777; padding:2px 4px; selection-background-color:#3d6fd8; }
-QLineEdit:disabled { color:#888; }
-QComboBox { background:#3a3a3a; color:white; border:1px solid #777; padding:1px 4px; selection-background-color:#3d6fd8; }
-QComboBox:disabled { color:#888; }
-QComboBox QLineEdit { border:none; padding:0; background:transparent; }
-QComboBox QAbstractItemView { background:#2b2b2b; color:white; border:1px solid #777; selection-background-color:#3d6fd8; }
-QListWidget { background:#000000; border:none; outline:none; }
-QTabWidget::pane { border:1px solid #4a4a4a; background:#000000; top:-1px; }
-QTabBar::tab { background:#3a3a3a; color:white; font-weight:bold; border:1px solid #5a5a5a; border-bottom:none;
-  border-top-left-radius:4px; border-top-right-radius:4px; padding:3px 9px; margin-right:2px; }
-QTabBar::tab:selected { background:#000000; }
-QTabBar::tab:hover:!selected { background:#4a4a4a; }
-QTabBar::tab:disabled { color:#7a7a7a; }
-QPlainTextEdit, QTableWidget { background:#101010; color:#dddddd; border:1px solid #444; }
-QTableWidget { alternate-background-color:#1c1c1c; gridline-color:#333; }
-QHeaderView::section { background:#2b2b2b; color:white; border:none; border-right:1px solid #444; padding:3px; font-weight:bold; }
-QScrollBar:vertical { background:#1a1a1a; width:12px; margin:0; }
-QScrollBar::handle:vertical { background:#5a5a5a; border-radius:5px; min-height:24px; margin:1px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QScrollBar:horizontal { background:#1a1a1a; height:12px; margin:0; }
-QScrollBar::handle:horizontal { background:#5a5a5a; border-radius:5px; min-width:24px; margin:1px; }
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width:0; }
-QCheckBox { color:white; }
-QDialog { background:#2b2b2b; }
-QMenu { background:#f2f2f2; color:black; border:1px solid #9a9a9a; padding:3px 0; }
-QMenu::item { padding:4px 30px 4px 26px; color:black; }
-QMenu::item:selected { background:#cde6f7; }
-QMenu::item:disabled { color:#a0a0a0; }
-QMenu::separator { height:1px; background:#d0d0d0; margin:4px 8px; }
-QMessageBox { background:#2b2b2b; }
-QMessageBox QLabel { color:white; }
-QMessageBox QPushButton { color:white; font-weight:bold; border:1px solid #1d3f8a; border-radius:7px; padding:3px 14px; min-width:60px;
-  background:qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #6f9cf0, stop:0.5 #3d6fd8, stop:1 #2c58b8); }
-QMessageBox QPushButton:focus { border-color:#bcd4ff; }
-)";
+using namespace look;
 
 // parseTarget's sentences name protocol details; the add-server field says it plainly.
 QString plainTargetError(const std::string& err) {
@@ -112,31 +51,11 @@ QString plainTargetError(const std::string& err) {
     return "That doesn't look like a server address. Type it like example.com:1234 or byond://example.com:1234.";
 }
 
-QPushButton* pill(const QString& text, QWidget* parent, const char* name = nullptr) {
-    auto* b = new QPushButton(text, parent);
-    b->setProperty("pill", true);
-    b->setCursor(Qt::PointingHandCursor);
-    if (name) b->setObjectName(name);
-    return b;
-}
-QPushButton* link(const QString& text, QWidget* parent, const char* name = nullptr) {
-    auto* b = new QPushButton(text, parent);
-    b->setProperty("link", true);
-    b->setFlat(true);
-    b->setCursor(Qt::PointingHandCursor);
-    if (name) b->setObjectName(name);
-    return b;
-}
 QFrame* sep(QWidget* parent) {
     auto* f = new QFrame(parent);
     f->setObjectName("sep");
     return f;
 }
-QString a(const QString& href, const QString& text) {
-    return QString("<a href=\"%1\" style=\"color:%2; text-decoration:none;\">%3</a>")
-        .arg(href.toHtmlEscaped(), kLink, text.toHtmlEscaped());
-}
-
 // List rows: data roles the delegate draws. Rows are PAINTED (no per-row widgets), like BYOND's list.
 enum Role { kAddr = Qt::UserRole + 1, kPlayers, kBlocked, kPlaceholder };
 
@@ -218,6 +137,9 @@ QListWidget* gameList(QWidget* parent, const char* name) {
 PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     setObjectName("pager");
     qApp->installEventFilter(this);
+    connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState is) {
+        if (is == Qt::ApplicationActive) emit stateWanted();
+    });
     setAttribute(Qt::WA_StyledBackground, true);
     setStyleSheet(kStyle);
     setWindowTitle("Fugue");
@@ -299,28 +221,40 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     marks_ = gameList(gp, "servers");
     marks_->setContextMenuPolicy(Qt::CustomContextMenu);
     gl->addWidget(marks_, 1);
-    // The account status bar under the list, where BYOND's pager kept its status bar: the left pane is on screen whatever
-    // tab the right one shows. Filled with pages_ below.
+    // The accounts under the list, where BYOND's pager kept its status bar: the left pane is on screen whatever tab the right
+    // one shows. updateAccounts fills it. Signing in itself happens in the Sign in window, as in stock BYOND.
     auto* acctBar = new QWidget(gp);
     acctBar->setObjectName("bar");
     acctBar->setAttribute(Qt::WA_StyledBackground, true);
-    auto* acctLay = new QHBoxLayout(acctBar);
-    acctLay->setContentsMargins(6, 4, 6, 4);
+    accounts_ = new QVBoxLayout(acctBar);
+    accounts_->setContentsMargins(6, 4, 6, 4);
+    accounts_->setSpacing(6);
+    accountNotice_ = new QLabel(acctBar);
+    accountNotice_->setObjectName("accountnotice");
+    accountNotice_->setWordWrap(true);
+    accountNotice_->setTextFormat(Qt::PlainText);
+    accountNotice_->setStyleSheet(QString("color:%1;").arg(kBad));
+    accountNotice_->hide();
+    accounts_->addWidget(accountNotice_);
     gl->addWidget(acctBar);
     connect(marks_, &QListWidget::currentRowChanged, this, [this] {
         updateJoin();
         updateGameTab();
+        gameTabOpened();
     });
     connect(marks_, &QListWidget::itemClicked, this, [this] { openGameTab(); });
     connect(marks_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* it) { joinRow(marks_->row(it)); });
     connect(marks_, &QListWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         int r = marks_->row(marks_->itemAt(pos));
         if (r < 0 || r >= int(sorted_.size())) return;
+        emit stateWanted();
         QMenu m(this);
         QAction* jn = m.addAction("Join");
-        jn->setEnabled(!running_ && !blocker(st_, sorted_[size_t(r)]) && page() == ServersPage);
+        const auto& srv = sorted_[size_t(r)];
+        const bool need = needsAccount(st_, srv), ready = !running_ && !need && !blocker(st_, srv);
+        jn->setEnabled(ready || (need && !running_));
         QAction* wm = m.addAction(warming_ ? "Cancel download" : "Download resources");
-        wm->setEnabled(warming_ || jn->isEnabled());
+        wm->setEnabled(warming_ || (ready && !isOpenDream(srv.addr)));
         QAction* rm = m.addAction("Remove server");
         QAction* got = m.exec(marks_->viewport()->mapToGlobal(pos));
         if (got == rm)
@@ -383,66 +317,10 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
         h->addWidget(body, 1);
         return w;
     };
-    // account status: "Not signed in | Sign in · Play as guest" while signed out, else "Name | Logout" / "Playing as a guest |
-    // Sign in". Signing in itself happens in the small Sign in window (buildSignInDialog), as in stock BYOND.
-    auto avatarLabel = [](QWidget* parent) {
-        auto* av = new QLabel(parent);
-        av->setObjectName("accountavatar");
-        av->setPixmap(icons::avatar(16));
-        av->setFixedSize(16, 16);
-        return av;
-    };
-    pages_ = new QStackedWidget(acctBar);
-    auto* sp = new QWidget;
-    auto* sh = new QHBoxLayout(sp);
-    sh->setContentsMargins(0, 0, 0, 0);
-    sh->setSpacing(6);
-    auto* nsl = new QLabel("<b>Not signed in</b>", sp);
-    nsl->setObjectName("notsignedin");
-    rowSignIn_ = link("Sign in", sp, "signinlink");
-    rowGuest_ = link("Play as guest", sp, "guest");
-    sh->addWidget(nsl);
-    sh->addWidget(new QLabel("|", sp));
-    sh->addWidget(rowSignIn_);
-    sh->addWidget(new QLabel("\xc2\xb7", sp));
-    sh->addWidget(rowGuest_);
-    sh->insertWidget(0, avatarLabel(sp));
-    sh->addStretch(1);
-    pages_->addWidget(sp);
-    connect(rowSignIn_, &QPushButton::clicked, this, [this] { showSignIn(); });
-    connect(rowGuest_, &QPushButton::clicked, this, [this] {
-        if (busy_) return;
-        guest_ = true;
-        held_ = false;
-        emit guestRequested();
-        choosePage();
-    });
-    auto* mp = new QWidget;
-    auto* mh = new QHBoxLayout(mp);
-    mh->setContentsMargins(0, 0, 0, 0);
-    mh->setSpacing(6);
-    who_ = new QLabel(mp);
-    who_->setObjectName("who");
-    auto* bar2 = new QLabel("|", mp);
-    acctBtn_ = link("", mp, "account");
-    mh->addWidget(who_);
-    mh->addWidget(bar2);
-    mh->addWidget(acctBtn_);
-    mh->insertWidget(0, avatarLabel(mp));
-    mh->addStretch(1);
-    pages_->addWidget(mp);
-    connect(acctBtn_, &QPushButton::clicked, this, [this] {
-        if (cfg_.account.empty())
-            showSignIn();  // a guest stays a guest unless the Sign in window succeeds
-        else
-            emit signOutRequested();
-    });
-    acctLay->addWidget(pages_);
-
     auto* findBody = new QLabel(home_);
     findBody->setTextFormat(Qt::RichText);
-    findBody->setText("Find games to play!<br>" + a("saved", "Saved servers") + " | " +
-                      a("open", "Open location\xe2\x80\xa6"));
+    findBody->setText("Find games to play!<br>" + anchor("saved", "Saved servers") + " | " +
+                      anchor("open", "Open location\xe2\x80\xa6"));
     connect(findBody, &QLabel::linkActivated, this, [this](const QString& href) {
         if (href == "saved")
             marks_->setFocus();
@@ -495,9 +373,8 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     gameIcon_ = new QLabel(game_);
     gameIcon_->setFixedSize(48, 48);
     auto* gnv = new QVBoxLayout;
-    gameName_ = new QLabel(game_);
+    gameName_ = new ElidedLabel(game_);
     gameName_->setObjectName("gamename");
-    gameName_->setTextFormat(Qt::PlainText);
     gameName_->setStyleSheet("font-size:18px; font-weight:bold;");
     gameAddr_ = new QLabel(game_);
     gameAddr_->setObjectName("gameaddr");
@@ -521,6 +398,9 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     gameNote_->setTextFormat(Qt::PlainText);
     gameNote_->setStyleSheet(QString("color:%1;").arg(kDim));
     gv->addWidget(gameNote_);
+    gameAccount_ = new ElidedLabel(game_);
+    gameAccount_->setObjectName("gameaccount");
+    gv->addWidget(gameAccount_);
     auto* gb = new QHBoxLayout;
     gameJoin_ = pill("Join", game_, "join");
     gameJoin_->setMinimumWidth(100);
@@ -537,7 +417,17 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     gb->addWidget(gameRemove_);
     gb->addStretch(1);
     gv->addLayout(gb);
-    gv->addStretch(1);
+    gameInfo_ = new QPlainTextEdit(game_);  // a widget that knows no markup
+    gameInfo_->setObjectName("gameinfo");
+    gameInfo_->setReadOnly(true);
+    gameInfo_->setFrameShape(QFrame::NoFrame);
+    gameInfo_->setStyleSheet("background:transparent; border:none;");
+    gameInfo_->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    gameInfo_->setMinimumHeight(60);
+    gameInfo_->document()->setDocumentMargin(0);
+    gameInfo_->hide();
+    gv->addWidget(gameInfo_, 1);
+    gv->addStretch(0);
     game_->hide();
     connect(gameJoin_, &QPushButton::clicked, this, [this] { joinRow(marks_->currentRow()); });
     connect(gameWarm_, &QPushButton::clicked, this, [this] { warmRow(marks_->currentRow()); });
@@ -545,6 +435,7 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
         int r = marks_->currentRow();
         if (r >= 0 && r < int(sorted_.size())) emit serverRemoved(Q(sorted_[size_t(r)].addr));
     });
+    connect(right_, &QTabWidget::currentChanged, this, [this] { gameTabOpened(); });
     connect(right_, &QTabWidget::tabCloseRequested, this, [this](int i) {
         QWidget* w = right_->widget(i);
         if (w == details_)
@@ -584,7 +475,7 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
             return;
         }
         guest_ = false;
-        emit signOutRequested();
+        emit signOutRequested(AccountKind::Byond);
     });
     gear_->addSeparator();
     connect(act("Preferences...", "prefs", QKeySequence("Ctrl+P")), &QAction::triggered, this,
@@ -660,7 +551,19 @@ PagerWindow::PagerWindow(QWidget* parent) : QWidget(parent) {
     log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     tabs_->addTab(log_, "Log");
 
-    buildSignInDialog();
+    signIn_ = new SignInDialog(this);
+    connect(signIn_, &SignInDialog::signInRequested, this, &PagerWindow::signInRequested);
+    connect(signIn_, &SignInDialog::savedSignInChosen, this, [this](const QString& name) {
+        held_ = false;
+        guest_ = false;
+        emit savedSignInChosen(name);
+        choosePage();
+    });
+    connect(signIn_, &SignInDialog::guestRequested, this, &PagerWindow::chooseGuest);
+    connect(signIn_, &SignInDialog::autoSignInChanged, this, [this](bool on) {
+        setAutoSignIn(on);
+        emit autoSignInChanged(on);
+    });
     rebuildRecent();
     choosePage();
 }
@@ -673,39 +576,8 @@ void PagerWindow::setState(const account::Config& cfg, const Status& st) {
     haveState_ = true;
     sorted_ = cfg.sorted();
     if (!cfg.account.empty()) guest_ = false;
-    if (cfg.account.empty()) {
-        who_->setText("Playing as a guest");
-        acctBtn_->setText("Sign in");
-    } else {
-        who_->setText("<b>" + Q(cfg.account).toHtmlEscaped() + "</b>");
-        acctBtn_->setText("Logout");
-    }
-    auto chip = [](QLabel* l, const QString& text, const char* color) {
-        l->setText(text);
-        l->setStyleSheet(QString("color:%1; font-weight:600;").arg(color));
-    };
-    if (st.keyTxtErr)
-        chip(keyChip_, "key.txt: missing", kBad);
-    else if (cfg.account.empty())
-        chip(keyChip_, "key.txt: not needed", kDim);
-    else if (st.hasKey())
-        chip(keyChip_, "key.txt: ok", kOk);
-    else
-        chip(keyChip_, "key.txt: no block", kBad);
-    if (cfg.account.empty())
-        chip(identChip_, "identity: not needed", kDim);
-    else if (st.hasIdentity)
-        chip(identChip_, "identity: ok", kOk);
-    else
-        chip(identChip_, "identity: none", kBad);
-    if (st.clientErr)
-        chip(clientChip_, "client: missing", kBad);
-    else
-        chip(clientChip_, "client: ok", kOk);
+    showStatus();
     acctEdit_->setText(Q(cfg.account));
-    std::string text;
-    for (auto& l : windowChecklist(st)) text += l + "\n";
-    checklist_->setPlainText(Q(text));
     std::string e;
     cfgPathLabel_->setText(Q(account::configPath(&e)));
     CacheStats cs = scanRscCache(rscDir());
@@ -717,214 +589,100 @@ void PagerWindow::setState(const account::Config& cfg, const Status& st) {
     updatePrefs();
 }
 
+void PagerWindow::updateState(const Status& st) {
+    if (!haveState_ || st == st_) return;
+    st_ = st;
+    showStatus();
+    choosePage();
+}
+
+void PagerWindow::showStatus() {
+    auto chip = [](QLabel* l, const QString& text, const char* color) {
+        l->setText(text);
+        l->setStyleSheet(QString("color:%1; font-weight:600;").arg(color));
+    };
+    if (st_.keyTxtErr)
+        chip(keyChip_, "key.txt: missing", kBad);
+    else if (cfg_.account.empty())
+        chip(keyChip_, "key.txt: not needed", kDim);
+    else if (st_.hasKey())
+        chip(keyChip_, "key.txt: ok", kOk);
+    else
+        chip(keyChip_, "key.txt: no block", kBad);
+    if (cfg_.account.empty())
+        chip(identChip_, "identity: not needed", kDim);
+    else if (st_.hasIdentity)
+        chip(identChip_, "identity: ok", kOk);
+    else
+        chip(identChip_, "identity: none", kBad);
+    if (st_.clientErr)
+        chip(clientChip_, "client: missing", kBad);
+    else
+        chip(clientChip_, "client: ok", kOk);
+    std::string text;
+    for (auto& l : windowChecklist(st_)) text += l + "\n";
+    checklist_->setPlainText(Q(text));
+    signIn_->setState(cfg_, st_);
+}
+
 void PagerWindow::choosePage() {
-    const bool signedIn = haveState_ && !cfg_.account.empty() && st_.hasIdentity && !held_;
-    const bool guest = haveState_ && cfg_.account.empty() && guest_;
-    const Page p = !busy_ && (signedIn || guest) ? ServersPage : SignInPage;
-    // a QStackedWidget sizes to its LARGEST page: let only the shown one count, so the account row stays one line tall
-    for (int i = 0; i < pages_->count(); i++)
-        pages_->widget(i)->setSizePolicy(QSizePolicy::Preferred,
-                                         i == int(p) ? QSizePolicy::Preferred : QSizePolicy::Ignored);
-    pages_->setCurrentIndex(int(p));
-    pages_->adjustSize();
+    const AccountState is = accountNow(st_, AccountKind::Byond).state;
+    page_ =
+        haveState_ && !busy_ && (is == AccountState::SignedIn || is == AccountState::Guest) ? ServersPage : SignInPage;
+    updateAccounts();
+    updateLocks();
     updateMenu();
     updateJoin();
     updateGameTab();
     updatePrefs();
 }
 
-PagerWindow::Page PagerWindow::page() const { return Page(pages_->currentIndex()); }
+PagerWindow::Page PagerWindow::page() const { return page_; }
+
+// A row for every kind of account this Fugue can use.
+void PagerWindow::updateAccounts() {
+    for (const AccountType* t : accountTypes()) {
+        const AccountKind kind = t->kind;
+        AccountRow*& row = accountRows_[kind];
+        if (!st_.of(kind)) {
+            if (row) row->hide();
+            continue;
+        }
+        if (!row) {
+            row = new AccountRow(*t, this);
+            accounts_->addWidget(row);
+            connect(row, &AccountRow::signInPressed, this, [this, kind] {
+                if (kind == AccountKind::Byond)
+                    showSignIn();  // a guest stays a guest unless the Sign in window succeeds
+                else
+                    showSignIn(kind);
+            });
+            connect(row, &AccountRow::signOutPressed, this, [this, kind] { emit signOutRequested(kind); });
+            connect(row, &AccountRow::guestPressed, this, [this, kind] { chooseGuest(kind); });
+        }
+        row->show();
+        row->set(accountNow(st_, kind), signIn_->busy(kind), signingOut(kind), st_.accounts.size() == 1);
+    }
+}
+
+void PagerWindow::chooseGuest(AccountKind kind) {
+    if (kind == AccountKind::Byond) {
+        guest_ = true;
+        held_ = false;
+    }
+    emit guestRequested(kind);
+    choosePage();
+}
 
 // ---------------------------------------------------------------- the Sign in window
 
-void PagerWindow::buildSignInDialog() {
-    signIn_ = new QDialog(this);
-    signIn_->setObjectName("signindialog");
-    signIn_->setWindowTitle("Sign in");
-    signIn_->setWindowModality(Qt::WindowModal);
-    auto* v = new QVBoxLayout(signIn_);
-    v->setSpacing(8);
-    auto* top = new QHBoxLayout;
-    auto* mark = new QLabel(signIn_);
-    // Fugue's icon, set on the QApplication by app/launcher.cpp.
-    mark->setPixmap(QApplication::windowIcon().pixmap(40, 40));
-    mark->setFixedSize(40, 40);
-    top->addWidget(mark, 0, Qt::AlignTop);
-    auto* intro = new QLabel(
-        "<b>Sign in with your BYOND account</b><br>"
-        "<span style=\"color:#9a9a9a;\">You only sign in once on each computer.</span>",
-        signIn_);
-    top->addWidget(intro, 1, Qt::AlignVCenter);
-    v->addLayout(top);
-    auto* g = new QGridLayout;
-    g->setHorizontalSpacing(8);
-    g->setVerticalSpacing(6);
-    userEdit_ = new QComboBox(signIn_);
-    userEdit_->setObjectName("username");
-    userEdit_->setEditable(true);
-    userEdit_->setInsertPolicy(QComboBox::NoInsert);
-    userEdit_->lineEdit()->setPlaceholderText("BYOND username");
-    userEdit_->setMinimumWidth(200);
-    passEdit_ = new QLineEdit(signIn_);
-    passEdit_->setObjectName("password");
-    passEdit_->setPlaceholderText("Password");
-    passEdit_->setEchoMode(QLineEdit::Password);
-    // The stock dialog's two links. They open the player's browser; Fugue itself sends nothing.
-    auto ext = [this](const char* name, const QString& href, const QString& text) {
-        auto* l = new QLabel(a(href, text), signIn_);
-        l->setObjectName(name);
-        l->setTextFormat(Qt::RichText);
-        l->setOpenExternalLinks(true);
-        return l;
-    };
-    g->addWidget(new QLabel("Account:", signIn_), 0, 0);
-    g->addWidget(userEdit_, 0, 1);
-    g->addWidget(ext("getaccount", "https://secure.byond.com/Join", "Get an account"), 0, 2);
-    g->addWidget(new QLabel("Password:", signIn_), 1, 0);
-    g->addWidget(passEdit_, 1, 1);
-    g->addWidget(ext("forgotpassword", "https://www.byond.com/members/?command=forgot_password", "Forgot password?"), 1,
-                 2);
-    g->setColumnStretch(1, 1);
-    v->addLayout(g);
-    signInNote_ = new QLabel(signIn_);
-    signInNote_->setObjectName("signinnote");
-    signInNote_->setWordWrap(true);
-    signInNote_->setTextFormat(Qt::PlainText);
-    signInNote_->setStyleSheet(QString("color:%1;").arg(kDim));
-    v->addWidget(signInNote_);
-    autoBox_ = new QCheckBox("Sign in automatically when Fugue starts", signIn_);
-    autoBox_->setObjectName("autosignin");
-    autoBox_->setChecked(autoSignIn_);
-    v->addWidget(autoBox_);
-    connect(autoBox_, &QCheckBox::toggled, this, [this](bool on) {
-        if (on == autoSignIn_) return;
-        setAutoSignIn(on);
-        emit autoSignInChanged(on);
-    });
-    signInMsg_ = new QLabel(signIn_);
-    signInMsg_->setObjectName("signinmsg");
-    signInMsg_->setWordWrap(true);
-    signInMsg_->setTextFormat(Qt::PlainText);
-    signInMsg_->hide();
-    v->addWidget(signInMsg_);
-    auto* bh = new QHBoxLayout;
-    guestBtn_ = link("Play as guest", signIn_, "dlgguest");
-    signInBtn_ = pill("Sign in", signIn_, "signin");
-    signInBtn_->setDefault(true);
-    signInBtn_->setAutoDefault(true);
-    cancelBtn_ = pill("Cancel", signIn_, "signincancel");
-    cancelBtn_->setAutoDefault(false);
-    bh->addWidget(guestBtn_);
-    bh->addStretch(1);
-    bh->addWidget(signInBtn_);
-    bh->addWidget(cancelBtn_);
-    v->addLayout(bh);
-    v->setSizeConstraint(QLayout::SetMinimumSize);  // a wrapped note must never be clipped
-    signIn_->setMinimumWidth(440);
-    connect(signInBtn_, &QPushButton::clicked, this, &PagerWindow::submitDialog);
-    connect(passEdit_, &QLineEdit::returnPressed, this, &PagerWindow::submitDialog);
-    connect(userEdit_->lineEdit(), &QLineEdit::returnPressed, this, [this] {
-        if (passEdit_->text().isEmpty() && !hasSavedSignIn(userEdit_->currentText().trimmed()))
-            passEdit_->setFocus();
-        else
-            submitDialog();
-    });
-    connect(userEdit_, &QComboBox::currentTextChanged, this, [this] { updateSignInNote(); });
-    connect(cancelBtn_, &QPushButton::clicked, signIn_, &QDialog::reject);
-    connect(signIn_, &QDialog::rejected, this, [this] { passEdit_->clear(); });  // never kept past the window
-    connect(guestBtn_, &QPushButton::clicked, this, [this] {
-        if (busy_) return;
-        passEdit_->clear();
-        guest_ = true;
-        held_ = false;
-        signIn_->accept();
-        emit guestRequested();
-        choosePage();
-    });
-}
-
-// Does this computer already hold a working sign-in for `account` (its identity file, and the key.txt block the join check
-// wants)? Then the Sign in window needs no password: the same rule model.cpp check() applies to the saved account.
-bool PagerWindow::hasSavedSignIn(const QString& account) const {
-    if (account.trimmed().isEmpty()) return false;
-    // Only a real ~/.fugue/identity-<ckey>: an explicit $FUGUE_IDENTITY answers for ANY name, and must not sign in as one.
-    const std::string ck = account::ckey(account.trimmed().toStdString());
-    const auto names = savedSignInNames();
-    if (std::find(names.begin(), names.end(), ck) == names.end()) return false;
-    account::Config c = cfg_;
-    c.account = account.trimmed().toStdString();
-    const Status s = check(c);
-    return s.hasIdentity && !s.keyTxtErr;
-}
-
-void PagerWindow::updateSignInNote() {
-    const QString u = userEdit_->currentText().trimmed();
-    if (hasSavedSignIn(u))
-        signInNote_->setText("This computer already has a sign-in for " + u +
-                             ": no password needed. Type it only to sign in again.");
-    else
-        signInNote_->setText("Your password goes to BYOND once, to fetch this computer's sign-in, and is never saved.");
-}
-
-void PagerWindow::submitDialog() {
-    if (busy_) return;
-    const QString u = userEdit_->currentText().trimmed(), p = passEdit_->text();
-    if (u.isEmpty()) {
-        setSignInError("Enter your BYOND username and password.");
-        return;
-    }
-    if (p.isEmpty()) {
-        if (hasSavedSignIn(u)) {  // sign in once: this computer's identity for u is the sign-in
-            held_ = false;
-            guest_ = false;
-            signInMsg_->hide();
-            signIn_->accept();
-            emit savedSignInChosen(u);
-            choosePage();
-            return;
-        }
-        setSignInError("Enter your BYOND username and password.");
-        return;
-    }
-    emit signInRequested(u, p);
-}
-
-void PagerWindow::showSignIn(const QString& message) {
+void PagerWindow::showSignIn() {
     right_->setCurrentWidget(home_);
-    // The account list: this computer's saved sign-ins (pager/cache.h), the saved account first with its own spelling.
-    const QString keep = userEdit_->currentText().trimmed();
-    QStringList names;
-    if (!cfg_.account.empty()) names << Q(cfg_.account);
-    for (auto& n : savedSignInNames()) {
-        bool dup = false;
-        for (auto& have : names) dup |= Q(account::ckey(have.toStdString())) == Q(n);
-        if (!dup) names << Q(n);
-    }
-    {
-        const QSignalBlocker hold(userEdit_);
-        userEdit_->clear();
-        userEdit_->addItems(names);
-        userEdit_->setEditText(!keep.isEmpty() ? keep : names.isEmpty() ? QString() : names.first());
-    }
-    updateSignInNote();
-    if (!message.isEmpty())
-        setSignInError(message);
-    else if (!cfg_.account.empty() && haveState_ && !st_.hasIdentity &&
-             userEdit_->currentText().trimmed() == Q(cfg_.account)) {
-        // An account is saved but this box has no identity for it (e.g. a fresh machine, or after Clear cache): its password.
-        signInMsg_->setText("Sign in again to play as " + Q(cfg_.account) + ".");
-        signInMsg_->setStyleSheet(QString("color:%1;").arg(kDim));
-        signInMsg_->show();
-    } else
-        signInMsg_->hide();
-    signIn_->show();
-    signIn_->raise();
-    (userEdit_->currentText().isEmpty() || hasSavedSignIn(userEdit_->currentText()) ? static_cast<QWidget*>(userEdit_)
-                                                                                    : passEdit_)
-        ->setFocus();
+    showSignIn(AccountKind::Byond);
 }
+void PagerWindow::showSignIn(AccountKind kind, const QString& why) { signIn_->ask(kind, why); }
 QDialog* PagerWindow::signInDialog() const { return signIn_; }
-bool PagerWindow::signInVisible() const { return signIn_ && signIn_->isVisible(); }
+bool PagerWindow::signInVisible() const { return signIn_->isVisible(); }
 
 void PagerWindow::setGuestChosen(bool guest) {
     guest_ = guest;
@@ -933,13 +691,25 @@ void PagerWindow::setGuestChosen(bool guest) {
 
 void PagerWindow::setAutoSignIn(bool on) {
     autoSignIn_ = on;
-    for (QCheckBox* b : {autoBox_, prefsAuto_}) {
-        if (!b) continue;
-        const QSignalBlocker hold(b);
-        b->setChecked(on);
-    }
+    signIn_->setAutoSignIn(on);
+    if (!prefsAuto_) return;
+    const QSignalBlocker hold(prefsAuto_);
+    prefsAuto_->setChecked(on);
 }
 bool PagerWindow::autoSignInChecked() const { return autoSignIn_; }
+
+void PagerWindow::askAtStart(bool accountGiven, bool forLink) {
+    const bool confirm = choiceAtStart(cfg_.account, accountGiven, guest_, autoSignIn_).held;
+    if (confirm && !forLink) return holdSignIn();
+    held_ = held_ || confirm;
+    if (forLink) return choosePage();
+    const bool chosen = std::ranges::any_of(st_.accounts, [this](const AccountStatus& a) {
+        const AccountStatus is = accountNow(st_, a.kind);
+        const bool gone = is.state == AccountState::Ended && !is.until;
+        return is.handedOver || (is.state != AccountState::None && !gone);
+    });
+    if (!chosen) showSignIn();
+}
 
 void PagerWindow::holdSignIn() {
     held_ = true;
@@ -947,48 +717,45 @@ void PagerWindow::holdSignIn() {
     showSignIn();
 }
 
-void PagerWindow::setSigningIn(bool busy) {
-    busy_ = busy;
-    for (QWidget* w : std::initializer_list<QWidget*>{userEdit_, passEdit_, signInBtn_, guestBtn_, cancelBtn_,
-                                                      rowGuest_, rowSignIn_})
-        w->setEnabled(!busy);
-    signInBtn_->setText(busy ? "Signing in\xe2\x80\xa6" : "Sign in");
-    if (busy)
-        signInMsg_->hide();
-    else
-        passEdit_->clear();  // the password is never kept past one attempt
+void PagerWindow::setSigningIn(bool busy, AccountKind kind) {
+    signIn_->setBusy(kind, busy);
+    if (kind == AccountKind::Byond) busy_ = busy;
     choosePage();
 }
+bool PagerWindow::signingIn() const { return signIn_->busy(); }
 
-void PagerWindow::closeSignIn() {
-    held_ = false;
-    signInMsg_->hide();
+void PagerWindow::setSigningOut(bool busy, AccountKind kind) {
+    if (busy)
+        signingOut_.insert(kind);
+    else
+        signingOut_.erase(kind);
+    choosePage();
+}
+bool PagerWindow::signingOut(AccountKind kind) const { return signingOut_.contains(kind); }
+
+void PagerWindow::closeSignIn(AccountKind kind) {
+    if (kind == AccountKind::Byond) held_ = false;
+    signIn_->setError(kind, {});
     signIn_->accept();
     choosePage();
 }
 
-void PagerWindow::setSignInError(const QString& plain) {
-    signInMsg_->setText(plain);
-    signInMsg_->setStyleSheet(QString("color:%1;").arg(kBad));
-    signInMsg_->setVisible(!plain.isEmpty());
-    // The window was closed (Esc / the title bar) while the attempt ran: bring it back so the error is seen.
-    if (!plain.isEmpty() && !signInVisible()) {
-        signIn_->show();
-        signIn_->raise();
-    }
+void PagerWindow::setSignInError(const QString& plain, AccountKind kind) { signIn_->setError(kind, plain); }
+
+void PagerWindow::askForCode(const QString& plain, AccountKind kind) {
+    signIn_->askForCode(kind, plain);
+    choosePage();
 }
 
 void PagerWindow::submitSignIn(const QString& user, const QString& password) {
-    if (!signInVisible()) showSignIn();
-    userEdit_->setEditText(user);
-    passEdit_->setText(password);
-    signInBtn_->click();
+    signIn_->submit(AccountKind::Byond, user, password);
 }
 
 // ---------------------------------------------------------------- the game list
 
 void PagerWindow::rebuildServers() {
     int keep = marks_->currentRow();
+    const QString was = keep >= 0 ? marks_->item(keep)->data(kAddr).toString() : QString();
     const QSignalBlocker hold(marks_);
     marks_->clear();
     for (int i = 0; i < int(sorted_.size()); i++) {
@@ -997,14 +764,23 @@ void PagerWindow::rebuildServers() {
                                        marks_);  // ONE label per row: the name (an added server's name is its address)
         it->setData(kAddr, Q(s.addr));
         it->setData(Qt::DecorationRole, icons::gameIcon(Q(s.name), 16));
-        auto b = plainBlocker(st_, s);
-        it->setData(kBlocked, bool(b));
-        it->setToolTip(Q(s.addr) + (b ? "\n" + Q(*b) : QString()));
     }
     if (!sorted_.empty()) marks_->setCurrentRow(keep >= 0 && keep < int(sorted_.size()) ? keep : 0);
     applyFilter();
+    updateLocks();
     updateJoin();
     updateGameTab();
+    if (const auto* now = marks_->currentItem(); now && now->data(kAddr).toString() != was) gameTabOpened();
+}
+
+// A lock on every server that cannot be joined as things are, with the reason.
+void PagerWindow::updateLocks() {
+    for (int i = 0; i < marks_->count() && i < int(sorted_.size()); i++) {
+        const QString why = whyNot(sorted_[size_t(i)]);
+        QListWidgetItem* it = marks_->item(i);
+        it->setData(kBlocked, !why.isEmpty());
+        it->setToolTip(Q(sorted_[size_t(i)].addr) + (why.isEmpty() ? "" : "\n" + why));
+    }
 }
 
 void PagerWindow::rebuildRecent() {
@@ -1017,7 +793,7 @@ void PagerWindow::rebuildRecent() {
     QString t;
     for (auto* s : played) {
         if (!t.isEmpty()) t += "<br>";
-        t += a("open:" + Q(s->addr), Q(s->name)) + " | " + a("replay:" + Q(s->addr), "Replay");
+        t += anchor("open:" + Q(s->addr), Q(s->name)) + " | " + anchor("replay:" + Q(s->addr), "Replay");
     }
     if (t.isEmpty()) t = QString("<span style=\"color:%1;\">Games you play show up here.</span>").arg(kDim);
     recent_->setText(t);
@@ -1047,9 +823,10 @@ void PagerWindow::warmRow(int r) {
         emit warmCancelRequested();
         return;
     }  // the button reads "Cancel download" while one runs
+    emit stateWanted();
     if (r < 0 || r >= int(sorted_.size()) || running_ || blocker(st_, sorted_[size_t(r)])) return;
-    if (page() != ServersPage) {
-        setStatus("Sign in, or choose Play as guest, to download a game's resources.", true);
+    if (needsAccount(st_, sorted_[size_t(r)])) {
+        setAccountStatus("Sign in, or choose Play as guest, to download a game's resources.");
         return;
     }
     marks_->setCurrentRow(r);
@@ -1070,13 +847,56 @@ void PagerWindow::setWarming(bool on, const QString& progress, bool error) {
 // Join stays usable during a download: the caller stops the download first (what arrived is kept), and the game's own join
 // fetches the rest, what it draws first.
 void PagerWindow::joinRow(int r) {
-    if (r < 0 || r >= int(sorted_.size()) || running_ || blocker(st_, sorted_[size_t(r)])) return;
-    if (page() != ServersPage) {  // the account row is still asking: sign in, or say "guest", first
-        setStatus("Sign in, or choose Play as guest, to join a game.", true);
+    if (r < 0 || r >= int(sorted_.size()) || running_) return;
+    emit stateWanted();
+    const account::Server s = sorted_[size_t(r)];
+    const bool need = needsAccount(st_, s);
+    if (!need && blocker(st_, s)) return;
+    marks_->setCurrentRow(r);
+    if (!need) {
+        emit joinRequested(Q(s.addr), s.hub, Q(cfg_.account));
         return;
     }
-    marks_->setCurrentRow(r);
-    emit joinRequested(Q(sorted_[size_t(r)].addr), sorted_[size_t(r)].hub, Q(cfg_.account));
+    if (!signingOut(accountFor(s.addr))) setAccountStatus("Sign in, or choose Play as guest, to join a game.");
+    emit accountNeeded(Q(s.addr), s.hub, whySignIn(st_, s));
+}
+
+AccountStatus PagerWindow::accountNow(const Status& st, AccountKind kind) const {
+    return pager::accountNow(st, kind, {guest_, held_});
+}
+
+bool PagerWindow::needsAccount(const Status& st, const account::Server& s) const {
+    const AccountKind kind = accountFor(s.addr);
+    // A join that comes while a sign-in to that account runs is for the account; one during a sign-out is not.
+    const bool changing = signIn_->busy(kind) || signingOut(kind);
+    return pager::needsAccount(st, s, changing ? AccountState::None : accountNow(st, kind).state);
+}
+
+QString PagerWindow::whySignIn(const Status& st, const account::Server& s) const { return Q(pager::whySignIn(st, s)); }
+
+QString PagerWindow::whyNot(const account::Server& s) const {
+    if (const auto b = plainBlocker(st_, s)) return Q(*b);
+    if (!needsAccount(st_, s)) return {};
+    const AccountKind kind = accountFor(s.addr);
+    return QString(signingOut(kind)      ? "Signing out of %1\xe2\x80\xa6"
+                   : signIn_->busy(kind) ? "Signing in to %1\xe2\x80\xa6"
+                                         : "Sign in to %1, or choose Play as guest, to join.")
+        .arg(accountType(kind).name);
+}
+
+// Which account plays on s; nothing where this Fugue has none for it.
+void PagerWindow::showGameAccount(const account::Server& s) {
+    const AccountKind kind = accountFor(s.addr);
+    gameAccount_->setVisible(st_.of(kind));
+    if (!st_.of(kind)) return gameAccount_->say({});
+    const QString whose = QString("%1 account: ").arg(accountType(kind).name);
+    const AccountStatus is = accountNow(st_, kind);
+    if (is.handedOver) return gameAccount_->say(whose + kHandedOverAccount);
+    const bool ended = is.state == AccountState::Ended && is.until;
+    if (is.state == AccountState::SignedIn || ended)
+        gameAccount_->say(whose, Q(is.name), ended ? ", sign-in ended" : "");
+    else
+        gameAccount_->say(whose + (is.state == AccountState::Guest ? "playing as a guest" : "not signed in"));
 }
 
 void PagerWindow::showAddServer() {
@@ -1086,7 +906,7 @@ void PagerWindow::showAddServer() {
 
 QString PagerWindow::submitAddServer(const QString& text) {
     std::string err;
-    auto ad = parseTarget(text.toStdString(), &err);
+    auto ad = parseServer(text.toStdString(), &err);
     if (!ad) {
         addRow_->show();
         addMsg_->setText(plainTargetError(err));
@@ -1097,6 +917,7 @@ QString PagerWindow::submitAddServer(const QString& text) {
     addMsg_->hide();
     addRow_->hide();
     emit serverAdded(Q(*ad));
+    if (isOpenDream(*ad)) emit serverOpened(Q(*ad));
     for (int i = 0; i < int(sorted_.size()); i++)
         if (QString::fromStdString(sorted_[size_t(i)].addr).compare(Q(*ad), Qt::CaseInsensitive) == 0)
             marks_->setCurrentRow(i);
@@ -1106,12 +927,14 @@ QString PagerWindow::submitAddServer(const QString& text) {
 void PagerWindow::updateJoin() {
     const int r = marks_->currentRow();
     const bool valid = r >= 0 && r < int(sorted_.size());
-    gameJoin_->setEnabled(valid && !running_ && !blocker(st_, sorted_[size_t(r)]) && page() == ServersPage);
+    const bool need = valid && needsAccount(st_, sorted_[size_t(r)]);
+    const bool ready = valid && !running_ && !need && !blocker(st_, sorted_[size_t(r)]);
+    gameJoin_->setEnabled(ready || (need && !running_));
     gameWarm_->setText(warming_ ? "Cancel download" : "Download resources");
     gameWarm_->setToolTip(
         warming_ ? "Stop the download. What arrived is kept, and Join still works."
                  : "Download this game's files now, so the first join starts complete. You do not join the game.");
-    gameWarm_->setEnabled(warming_ || gameJoin_->isEnabled());
+    gameWarm_->setEnabled(warming_ || ready);
     if (!valid) {
         joinNote_->setText(sorted_.empty() ? "No saved servers." : "Select a server.");
         joinNote_->setStyleSheet(QString("color:%1;").arg(kDim));
@@ -1121,9 +944,17 @@ void PagerWindow::updateJoin() {
     if (auto b = blocker(st_, sorted_[size_t(r)])) {
         joinNote_->setText("\xe2\x9a\xa0 " + Q(windowWording(*b)));
         joinNote_->setStyleSheet(QString("color:%1;").arg(kBad));
+    } else if (need) {
+        joinNote_->setText(whyNot(sorted_[size_t(r)]));
+        joinNote_->setStyleSheet(QString("color:%1;").arg(kDim));
     } else {
-        joinNote_->setText("Ready to join " + Q(sorted_[size_t(r)].addr) +
-                           (cfg_.account.empty() ? " as a guest." : " as " + Q(cfg_.account) + "."));
+        const auto& srv = sorted_[size_t(r)];
+        const AccountStatus as = accountNow(st_, accountFor(srv.addr));
+        joinNote_->setText("Ready to join " + Q(srv.addr) +
+                           (as.handedOver                        ? QString(".")
+                            : as.state == AccountState::SignedIn ? " as " + Q(as.name) + "."
+                            : as.state == AccountState::Guest    ? QString(" as a guest.")
+                                                                 : QString(".")));
         joinNote_->setStyleSheet(QString("color:%1;").arg(kOk));
     }
     if (status_->text().startsWith("Add a server to play")) setStatus({});
@@ -1138,21 +969,25 @@ void PagerWindow::updateGameTab() {
     const auto& s = sorted_[size_t(r)];
     const QString title = Q(s.name);
     gameIcon_->setPixmap(icons::gameIcon(title, 48));
-    gameName_->setText(title);
+    gameName_->say({}, title);
     gameAddr_->setText(Q(s.addr));
-    auto b = plainBlocker(st_, s);
-    gameWhy_->setText(b ? Q(*b) : QString());
-    gameWhy_->setVisible(bool(b));
+    gameWarm_->setVisible(!isOpenDream(s.addr));
+    showGameAccount(s);
+    showServerInfo(s);
+    const auto b = plainBlocker(st_, s);
     QString note;
     if (running_)
         note = runNote_.isEmpty() ? QString("The game is running.") : runNote_;
     else if (warming_)
         note = warmNote_;
-    else if (!b && page() != ServersPage)
-        note = "Sign in, or choose Play as guest, to join.";
+    else if (!b && needsAccount(st_, s))
+        note = whyNot(s);
+    else if (isOpenDream(s.addr))
+        note = "An OpenDream server.";
     else if (!b)
         note = Q(plainWarmState(s));
     gameNote_->setText(note);
+    gameNote_->setStyleSheet(QString("color:%1;").arg(kDim));
     gameNote_->setVisible(!note.isEmpty());
     const int ix = right_->indexOf(game_);
     if (ix >= 0) {
@@ -1166,6 +1001,30 @@ void PagerWindow::openGameTab() {
     if (ix < 0) ix = right_->insertTab(1, game_, QString());
     updateGameTab();
     if (right_->indexOf(game_) >= 0) right_->setCurrentWidget(game_);
+    gameTabOpened();
+}
+void PagerWindow::gameTabOpened() {
+    const int r = marks_->currentRow();
+    if (right_->currentWidget() != game_ || r < 0 || r >= int(sorted_.size())) return;
+    if (isOpenDream(sorted_[size_t(r)].addr)) emit serverOpened(Q(sorted_[size_t(r)].addr));
+}
+
+void PagerWindow::setServerAsking(const QString& addr) {
+    if (infos_[addr].text.isEmpty()) setServerInfo(addr, {"Asking the server\xe2\x80\xa6", {}});
+}
+void PagerWindow::setServerInfo(const QString& addr, const ServerInfo& info) {
+    infos_[addr] = info;
+    const int r = marks_->currentRow();
+    if (r >= 0 && r < int(sorted_.size()) && Q(sorted_[size_t(r)].addr) == addr) showServerInfo(sorted_[size_t(r)]);
+}
+void PagerWindow::showServerInfo(const account::Server& s) {
+    const auto said = infos_.find(Q(s.addr));
+    const ServerInfo info = said == infos_.end() ? ServerInfo{} : said->second;
+    if (gameInfo_->toPlainText() != info.text) gameInfo_->setPlainText(info.text);
+    gameInfo_->setVisible(!info.text.isEmpty());
+    const auto b = plainBlocker(st_, s);
+    gameWhy_->setText(b ? Q(*b) : info.problem);
+    gameWhy_->setVisible(!gameWhy_->text().isEmpty());
 }
 QString PagerWindow::gameTabTitle() const {
     const int ix = right_->indexOf(game_);
@@ -1176,6 +1035,25 @@ void PagerWindow::setStatus(const QString& plain, bool error) {
     status_->setText(plain);
     status_->setStyleSheet(QString("color:%1;").arg(error ? kBad : kDim));
     status_->setVisible(!plain.isEmpty());
+    if (error && !plain.isEmpty()) {  // where the player pressed Join, too; until the page is next drawn
+        gameNote_->setText(plain);
+        gameNote_->setStyleSheet(status_->styleSheet());
+        gameNote_->show();
+    }
+}
+
+void PagerWindow::setAccountStatus(const QString& plain) {
+    setStatus(plain, true);
+    accountStatus_ = plain;
+}
+void PagerWindow::clearAccountStatus() {
+    if (!accountStatus_.isEmpty() && status_->text() == accountStatus_) setStatus({});
+    accountStatus_.clear();
+}
+
+void PagerWindow::setAccountNotice(const QString& plain) {
+    accountNotice_->setText(plain);
+    accountNotice_->setVisible(!plain.isEmpty());
 }
 
 void PagerWindow::reload(const CheckOptions& opt) {
@@ -1217,8 +1095,7 @@ void PagerWindow::showPreferences() {
         prefsAccount_->setWordWrap(true);
         prefsAccount_->setTextFormat(Qt::PlainText);
         v->addWidget(prefsAccount_);
-        prefsAuto_ = new QCheckBox("Sign in automatically when Fugue starts", prefs_);
-        prefsAuto_->setObjectName("prefsautosignin");
+        prefsAuto_ = checkBox("Sign in automatically when Fugue starts", prefs_, "prefsautosignin");
         prefsAuto_->setChecked(autoSignIn_);
         v->addWidget(prefsAuto_);
         connect(prefsAuto_, &QCheckBox::toggled, this, [this](bool on) {
@@ -1230,8 +1107,7 @@ void PagerWindow::showPreferences() {
         auto* h1 = new QLabel("Window", prefs_);
         h1->setStyleSheet("font-weight:bold;");
         v->addWidget(h1);
-        prefsDetails_ = new QCheckBox("Show technical details (setup checklist, client log)", prefs_);
-        prefsDetails_->setObjectName("prefsdetails");
+        prefsDetails_ = checkBox("Show technical details (setup checklist, client log)", prefs_, "prefsdetails");
         v->addWidget(prefsDetails_);
         connect(prefsDetails_, &QCheckBox::toggled, this, [this](bool on) { setDetailsVisible(on); });
         v->addWidget(sep(prefs_));
@@ -1263,37 +1139,51 @@ void PagerWindow::showPreferences() {
 }
 QDialog* PagerWindow::preferencesDialog() const { return prefs_; }
 
+// What is remembered of the accounts, and what takes that away again.
+QString PagerWindow::prefsAccountText() const {
+    // Fugue never keeps the password: the identity is the sign-in, and it does not expire on its own.
+    QString byond;
+    if (!cfg_.account.empty() && st_.hasIdentity)
+        byond = "Signed in as " + Q(cfg_.account) + ". This computer keeps a sign-in for " + Q(cfg_.account) +
+                ", so you sign in only once here. Fugue never saves your password. Logout keeps the sign-in; Clear "
+                "cache removes it.";
+    else if (!cfg_.account.empty())
+        byond = "Not signed in on this computer as " + Q(cfg_.account) +
+                ". Sign in once and Fugue keeps a sign-in for this computer; it never saves your password.";
+    else
+        byond = QString(guest_ ? "Playing as a guest." : "Not signed in.") +
+                " Sign in once and Fugue keeps a sign-in for this computer; it never saves your password.";
+    const AccountStatus* a = st_.of(AccountKind::Ss14);
+    if (!a) return byond;
+    QString ss14 = Q(describeAccount(*a)) + ".";
+    if (a->handedOver)
+        ss14 = QString(kHandedOverAccount) + ". Fugue does not save it and never signs out of it.";
+    else if (a->state == AccountState::SignedIn)
+        ss14 += " Sign out and Clear cache remove this sign-in and end it at the account service, too.";
+    else if (a->state == AccountState::Ended)
+        ss14 += " Sign in again to use it. Clear cache removes what is left of it.";
+    else if (a->state == AccountState::Guest)
+        ss14 = "playing as a guest. Sign in to change that. Clear cache forgets the choice.";
+    return "BYOND: " + byond + "\n\nSpace Station 14: " + ss14;
+}
+
 void PagerWindow::updatePrefs() {
     if (!prefs_) return;
     {
         const QSignalBlocker hold(prefsDetails_);
         prefsDetails_->setChecked(detailsVisible());
     }
-    // Fugue never keeps the password: the identity is the sign-in, and it does not expire on its own.
-    QString acct;
-    if (!cfg_.account.empty() && st_.hasIdentity)
-        acct = "Signed in as " + Q(cfg_.account) + ". This computer keeps a sign-in for " + Q(cfg_.account) +
-               ", so you sign in only once here. Fugue never saves your password. Logout keeps the sign-in; Clear "
-               "cache removes it.";
-    else if (!cfg_.account.empty())
-        acct = "Not signed in on this computer as " + Q(cfg_.account) +
-               ". Sign in once and Fugue keeps a sign-in for this computer; it never saves your password.";
-    else if (guest_)
-        acct =
-            "Playing as a guest. Sign in once and Fugue keeps a sign-in for this computer; it never saves your "
-            "password.";
-    else
-        acct = "Not signed in. Sign in once and Fugue keeps a sign-in for this computer; it never saves your password.";
-    prefsAccount_->setText(acct);
+    prefsAccount_->setText(prefsAccountText());
+    prefsAuto_->setText(st_.of(AccountKind::Ss14) ? "Sign in to BYOND automatically when Fugue starts"
+                                                  : "Sign in automatically when Fugue starts");
     CachePlan p = planClearCache();
-    int signIns = 0;
+    const auto signIns = std::ranges::count_if(p.items, [](const CacheItem& i) { return i.signIn.has_value(); });
     uint64_t rsc = 0, rscFiles = 0;
     for (auto& i : p.items) {
         if (i.path == rscDir()) {
             rsc = i.bytes;
             rscFiles = i.files;
-        } else if (i.what.rfind("Saved sign-in", 0) == 0)
-            signIns++;
+        }
     }
     QString t =
         p.empty()
@@ -1306,10 +1196,14 @@ void PagerWindow::updatePrefs() {
                   .arg(rscFiles)
                   .arg(rscFiles == 1 ? "" : "s");
     prefsCache_->setText(t);
-    prefsClear_->setEnabled(!running_ && !warming_ && !p.empty());
-    prefsClear_->setToolTip(running_   ? "Close the game first."
-                            : warming_ ? "Wait for the download to finish."
-                                       : QString());
+    prefsClear_->setEnabled(!running_ && !warming_ && signingOut_.empty() && !p.empty());
+    prefsClear_->setToolTip(running_               ? "Close the game first."
+                            : warming_             ? "Wait for the download to finish."
+                            : !signingOut_.empty() ? "Wait for the sign-out to finish."
+                                                   : QString());
+    prefs_->ensurePolished();
+    if (const int h = prefs_->layout()->totalHeightForWidth(prefs_->width()); h > prefs_->height())
+        prefs_->resize(prefs_->width(), h);
 }
 
 void PagerWindow::setConfirmHook(std::function<bool(const QString&, const QString&)> hook) {
@@ -1325,6 +1219,7 @@ void PagerWindow::requestClearCache() {
         setStatus("Wait for the resource download to finish before clearing the cache.", true);
         return;
     }
+    if (!signingOut_.empty()) return;
     CachePlan p = planClearCache();
     const QString title = "Clear cache";
     const QString text = "This removes:\n\n" + Q(describeClearCache(p));
@@ -1498,15 +1393,17 @@ void PagerWindow::showTab(Tab t) {
 QString PagerWindow::joinBlockerText() const {
     int r = marks_->currentRow();
     if (r < 0 || r >= int(sorted_.size())) return {};
-    auto b = plainBlocker(st_, sorted_[size_t(r)]);
-    return b ? Q(*b) : QString();
+    return whyNot(sorted_[size_t(r)]);
 }
 bool PagerWindow::joinEnabled() const { return gameJoin_->isEnabled(); }
 int PagerWindow::bookmarkCount() const { return marks_->count(); }
 void PagerWindow::selectBookmark(int row) { marks_->setCurrentRow(row); }
 QString PagerWindow::checklistText() const { return checklist_->toPlainText(); }
 QString PagerWindow::statusText() const { return status_->text(); }
-QString PagerWindow::accountText() const { return who_->text(); }
-QString PagerWindow::signInErrorText() const { return signInMsg_->isHidden() ? QString() : signInMsg_->text(); }
+QString PagerWindow::accountText(AccountKind kind) const {
+    const auto it = accountRows_.find(kind);
+    return it == accountRows_.end() ? QString() : it->second->text();
+}
+QString PagerWindow::signInErrorText() const { return signIn_->messageText(AccountKind::Byond); }
 
 }  // namespace fugue::pager

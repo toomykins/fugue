@@ -20,11 +20,16 @@
 #include <QSystemTrayIcon>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 #include "tests/testmain.h"
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <future>
+#include <map>
+#include <memory>
+#include <vector>
 #ifndef WIN32
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -32,6 +37,7 @@
 #endif
 #include "platform/file.h"
 #include "pager/launch.h"
+#include "pager/ui/display.h"
 #include "pager/ui/instance.h"
 #include "pager/ui/pagerwindow.h"
 
@@ -41,6 +47,64 @@ using namespace fugue::pager;
 class PagerUi : public QObject {
     Q_OBJECT
     QTemporaryDir home_;
+
+    // The window as it starts with accounts in these states; no ss14 state: without the OpenDream program. Row 0 is a BYOND
+    // server, row 1 an ss14:// one.
+    struct Accounts {
+        QString keyTxt;
+        std::string name = "Row Tester";
+        explicit Accounts(PagerUi& t) : keyTxt(t.home_.path() + "/.fugue/key.txt") {}
+        ~Accounts() { QFile::remove(keyTxt); }
+        void show(PagerWindow& w, const char* byond, const char* ss14) {
+            const auto is = [](const char* a, const char* b) { return a && !qstrcmp(a, b); };
+            QFile f(keyTxt);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("BEGIN KEY " + QByteArray::fromStdString(name) + "\nsynthetic\n`\nEND KEY\n");
+            f.close();
+            account::Config cfg;
+            if (is(byond, "signed in") || is(byond, "ended") || is(byond, "held")) cfg.account = name;
+            for (const char* addr : {"127.0.0.1:7777", "ss14://127.0.0.1:1212"}) {
+                account::Server s;
+                s.name = s.addr = addr;
+                if (name.size() > 100) s.name = addr + name;
+                cfg.servers.push_back(s);
+            }
+            Status st = check(cfg);
+            st.hasIdentity = !cfg.account.empty() && !is(byond, "ended");
+            for (AccountStatus& a : st.accounts)
+                if (st.hasIdentity) a.state = AccountState::SignedIn;
+            if (ss14) {
+                st.openDream = "/x/helper";
+                AccountStatus s{AccountKind::Ss14, AccountState::None, {}, {}};
+                s.handedOver = ss14HandedOver();
+                if (is(ss14, "guest")) s.state = AccountState::Guest;
+                if (is(ss14, "signed in") || is(ss14, "ended")) s.name = name == "Row Tester" ? "Someone" : name;
+                if (is(ss14, "signed in")) s.state = AccountState::SignedIn;
+                if (is(ss14, "ended")) s.state = AccountState::Ended, s.until = account::Timestamp{1577836800, 0};
+                st.accounts.push_back(s);
+            }
+            w.setGuestChosen(is(byond, "guest"));
+            w.setAutoSignIn(!is(byond, "held"));
+            w.setState(cfg, st);
+            w.show();
+            w.askAtStart(false);
+        }
+    };
+    inline static const QStringList kNobody{"<b>Not signed in</b>", "|", "Sign in", "\u00b7", "Play as guest"};
+    // What a row shows: the service, then from left to right.
+    static QStringList said(PagerWindow& w, const char* row) {
+        QStringList out;
+        QCoreApplication::processEvents();
+        auto all = w.findChild<QWidget*>(row)->findChildren<QWidget*>();
+        std::ranges::sort(all, {}, [](QWidget* x) { return x->objectName().endsWith("service") ? -1 : x->x(); });
+        for (QWidget* x : all) {
+            if (!x->isVisible()) continue;
+            if (auto* l = qobject_cast<QLabel*>(x); l && !l->text().isEmpty()) out << l->text();
+            if (auto* b = qobject_cast<QAbstractButton*>(x)) out << b->text();
+        }
+        return out;
+    }
+
 private slots:
     void initTestCase() {
         qputenv("HOME", home_.path().toUtf8());
@@ -230,7 +294,9 @@ private slots:
         QCOMPARE(w.page(), PagerWindow::SignInPage);
         QVERIFY(w.signInVisible());
         w.selectBookmark(1);
-        QVERIFY(!w.joinEnabled());
+        QSignalSpy join(&w, &PagerWindow::joinRequested), needed(&w, &PagerWindow::accountNeeded);
+        w.joinRow(1);  // held: joining asks first
+        QVERIFY(join.count() == 0 && needed.count() == 1);
         QSignalSpy saved(&w, &PagerWindow::savedSignInChosen);
         w.submitSignIn("Held One", "");
         QCOMPARE(saved.count(), 1);
@@ -363,6 +429,230 @@ private slots:
         QCOMPARE(spy.at(1).at(0).toString(), QString("127.0.0.1:47925"));
     }
     // An added server is labelled once, by its address.
+    void openDreamServersUseAnSs14Account() {
+        PagerWindow w;
+        account::Config cfg;
+        account::Server od;
+        od.name = od.addr = "ss14://dream.example:1212";
+        cfg.servers = {od};
+        Status st = check(cfg);
+        st.openDream = "/x/fugue_opendream";
+        st.accounts.push_back({AccountKind::Ss14, AccountState::None, {}, {}});
+        AccountStatus& ss14 = st.accounts.back();
+        w.setState(cfg, st);
+        QCOMPARE(w.page(), PagerWindow::SignInPage);  // not signed in to BYOND, and that does not matter here
+        w.selectBookmark(0);
+        QVERIFY(w.joinEnabled());
+        QVERIFY(!w.findChild<QPushButton*>("warm")->isVisibleTo(&w));
+        auto* who = w.findChild<QLabel*>("gameaccount");
+        auto* button = w.findChild<QPushButton*>("ss14account");
+        QCOMPARE(who->text(), QString("Space Station 14 account: not signed in"));
+        QSignalSpy join(&w, &PagerWindow::joinRequested), needed(&w, &PagerWindow::accountNeeded),
+            out(&w, &PagerWindow::signOutRequested);
+        w.joinRow(0);
+        QVERIFY(join.count() == 0 && needed.count() == 1);
+        ss14.state = AccountState::Guest;
+        w.setState(cfg, st);
+        QCOMPARE(who->text(), QString("Space Station 14 account: playing as a guest"));
+        w.joinRow(0);
+        QCOMPARE(join.count(), 1);
+        w.setStatus("Cannot reach dream.example.", true);
+        bool told = false;  // on the game's own page as well as Home
+        auto* pane = w.findChild<QWidget*>("gamepane");
+        for (QLabel* l : pane->findChildren<QLabel*>())
+            told |= l->text() == "Cannot reach dream.example." && l->isVisibleTo(pane);
+        QVERIFY(told);
+
+        button->click();
+        QVERIFY(w.signInVisible() && w.signInDialog()->findChild<QWidget*>("ss14page")->isVisible());
+        w.signInDialog()->close();
+
+        ss14 = {AccountKind::Ss14, AccountState::SignedIn, "Someone", {}};
+        w.setState(cfg, st);
+        QCOMPARE(who->text(), QString("Space Station 14 account: Someone"));
+        button->click();
+        QCOMPARE(out.count(), 1);
+        QCOMPARE(out.at(0).at(0).value<AccountKind>(), AccountKind::Ss14);
+        st.openDream.clear();
+        w.setState(cfg, st);
+        QVERIFY(!w.joinEnabled());
+        QVERIFY(w.joinBlockerText().contains("OpenDream"));
+    }
+    // Without the OpenDream program there is BYOND's row alone, and no word of the other account.
+    void oneAccountRowWithoutOpenDream() {
+        Accounts a(*this);
+        for (const char* is : {"none", "guest", "signed in", "ended", "held"}) {
+            PagerWindow w;
+            a.show(w, is, nullptr);
+            w.showTab(PagerWindow::SetupTab);
+            w.showPreferences();
+            for (int row : {0, 1}) {
+                w.selectBookmark(row);
+                for (QWidget* x : w.findChildren<QWidget*>()) {
+                    QString text = x->toolTip();
+                    if (auto* l = qobject_cast<QLabel*>(x)) text += l->text();
+                    if (auto* b = qobject_cast<QAbstractButton*>(x)) text += b->text();
+                    if (auto* e = qobject_cast<QPlainTextEdit*>(x)) text += e->toPlainText();
+                    QVERIFY2(!text.contains("Station"), qPrintable(text));
+                }
+            }
+            QVERIFY(!w.findChild<QWidget*>("ss14accountrow"));
+            QVERIFY(w.findChild<QWidget*>("accountrow")->isVisible() && !w.findChild<QWidget*>("service")->isVisible());
+            const QStringList want = !qstrcmp(is, "guest")       ? QStringList{"Playing as a guest", "|", "Sign in"}
+                                     : !qstrcmp(is, "signed in") ? QStringList{"Row Tester", "|", "Logout"}
+                                                                 : kNobody;
+            QCOMPARE(said(w, "accountrow"), want);
+        }
+    }
+    void anAccountRowForEach() {
+        Accounts a(*this);
+        PagerWindow w;
+        QSignalSpy guest(&w, &PagerWindow::guestRequested), out(&w, &PagerWindow::signOutRequested);
+        const std::pair<const char*, QStringList> ss14[] = {
+            {"none", kNobody},
+            {"guest", {"Playing as a guest", "|", "Sign in"}},
+            {"signed in", {"Someone", "|", "Sign out"}},
+            {"ended", {"Someone, sign-in ended", "|", "Sign in"}},
+        };
+        for (const auto& [is, want] : ss14) {
+            a.show(w, "signed in", is);
+            QCOMPARE(said(w, "accountrow"), (QStringList{"BYOND", "Row Tester", "|", "Sign out"}));
+            QCOMPARE(said(w, "ss14accountrow"), QStringList{"Space Station 14"} + want);
+        }
+        a.show(w, "none", "none");
+        w.findChild<QPushButton*>("ss14guest")->click();
+        QCOMPARE(guest.count(), 1);
+        QCOMPARE(guest.at(0).at(0).value<AccountKind>(), AccountKind::Ss14);
+        QCOMPARE(said(w, "accountrow"), QStringList{"BYOND"} + kNobody);
+        w.findChild<QPushButton*>("ss14signinlink")->click();
+        QVERIFY(w.signInDialog()->findChild<QWidget*>("ss14page")->isVisible());
+        w.signInDialog()->close();
+        w.findChild<QPushButton*>("signinlink")->click();
+        QVERIFY(w.signInDialog()->findChild<QWidget*>("page")->isVisible());
+        w.signInDialog()->close();
+        a.show(w, "signed in", "signed in");
+        w.findChild<QPushButton*>("ss14account")->click();
+        w.findChild<QPushButton*>("account")->click();
+        QCOMPARE(out.count(), 2);
+        QCOMPARE(out.at(0).at(0).value<AccountKind>(), AccountKind::Ss14);
+        QCOMPARE(out.at(1).at(0).value<AccountKind>(), AccountKind::Byond);
+        // A sign-in to one leaves the other's row usable.
+        for (AccountKind kind : {AccountKind::Byond, AccountKind::Ss14}) {
+            w.setSigningIn(true, kind);
+            QCOMPARE(w.findChild<QPushButton*>("account")->isEnabled(), kind != AccountKind::Byond);
+            QCOMPARE(w.findChild<QPushButton*>("ss14account")->isEnabled(), kind != AccountKind::Ss14);
+            w.setSigningIn(false, kind);
+        }
+    }
+    void longNamesStayInTheColumn() {
+        Accounts a(*this);
+        for (int length : {32, 300}) {
+            a.name = std::string(size_t(length), 'W');
+            PagerWindow w;
+            for (const char* is : {"signed in", "ended"}) {
+                a.show(w, "signed in", is);
+                QVERIFY(QTest::qWaitForWindowExposed(&w));
+                auto* column = w.findChild<QWidget*>("lefttabs");
+                QCOMPARE(column->width(), 312);
+                for (const char* n : {"account", "ss14account"}) {
+                    auto* b = w.findChild<QPushButton*>(n);
+                    QVERIFY(b->isVisible() && b->width() >= b->sizeHint().width());
+                    QVERIFY(column->rect().contains(QRect(b->mapTo(column, QPoint()), b->size())));
+                }
+                for (const char* n : {"who", "ss14who"}) {
+                    auto* l = w.findChild<QLabel*>(n);
+                    QVERIFY(l->toolTip().contains(QString::fromStdString(a.name)) && l->width() < 300);
+                }
+            }
+            for (int row : {0, 1}) {
+                w.selectBookmark(row);
+                emit w.findChild<QListWidget*>("servers")->itemClicked(nullptr);
+                QCoreApplication::processEvents();
+                QVERIFY2(w.width() == 940 && w.minimumSizeHint().width() <= 940,
+                         qPrintable(QString::number(w.width())));
+            }
+        }
+    }
+    // The lock, its reason and Join look at the account that server needs alone.
+    void theOtherAccountDoesNotMatter() {
+        Accounts a(*this);
+        const std::vector<const char*> byond{"none", "guest", "signed in", "ended", "held"},
+            ss14{"none", "guest", "signed in", "ended"};
+        auto look = [&](int row, const char* byondIs, const char* ss14Is) {
+            PagerWindow w;
+            a.show(w, byondIs, ss14Is);
+            w.signInDialog()->hide();
+            w.selectBookmark(row);
+            QSignalSpy join(&w, &PagerWindow::joinRequested), needed(&w, &PagerWindow::accountNeeded);
+            auto* item = w.findChild<QListWidget*>("servers")->item(row);
+            const QStringList out{item->data(Qt::UserRole + 3).toBool() ? "locked" : "open", item->toolTip(),
+                                  w.joinBlockerText(), w.joinEnabled() ? "can join" : "cannot"};
+            w.joinRow(row);
+            return out + QStringList{QString("%1 %2").arg(join.count()).arg(needed.count())};
+        };
+        for (int row : {0, 1}) {  // BYOND's server, the ss14:// one
+            for (const char* own : row ? ss14 : byond) {
+                QStringList first;
+                for (const char* other : row ? byond : ss14) {
+                    const QStringList now = row ? look(row, other, own) : look(row, own, other);
+                    if (first.isEmpty()) first = now;
+                    QCOMPARE(now, first);
+                }
+                const bool plays = !qstrcmp(own, "guest") || !qstrcmp(own, "signed in");
+                QCOMPARE(first[0], QString(plays ? "open" : "locked"));
+                QCOMPARE(first[1].contains('\n') && !first[2].isEmpty(), !plays);
+                QCOMPARE(first[3], QString("can join"));
+                QCOMPARE(first[4], QString(plays ? "1 0" : "0 1"));
+            }
+        }
+    }
+    void aSignInFromTheEnvironmentIsAnAccount() {
+        Accounts a(*this);
+        qputenv("ROBUST_AUTH_TOKEN", "token");
+        const auto unset = qScopeGuard([] { qunsetenv("ROBUST_AUTH_TOKEN"); });
+        PagerWindow w;
+        for (const char* is : {"none", "ended"}) {
+            a.show(w, "none", is);
+            QVERIFY(!w.signInVisible());
+            w.selectBookmark(1);
+            QCOMPARE(w.joinBlockerText(), QString());
+            QCOMPARE(w.findChild<QLabel*>("gameaccount")->text(),
+                     QString("Space Station 14 account: the one Fugue was started with"));
+            w.selectBookmark(0);
+            QVERIFY(!w.joinBlockerText().isEmpty());
+        }
+    }
+    void theSignInWindowAtStart() {
+        Accounts a(*this);
+        for (const char* byond : {"none", "guest", "signed in", "ended", "held"})
+            for (const char* ss14 : {(const char*)nullptr, "none", "guest", "signed in", "ended"}) {
+                PagerWindow w;
+                a.show(w, byond, ss14);
+                const bool nobody = !qstrcmp(byond, "none") || !qstrcmp(byond, "ended");  // its identity is gone
+                const bool nothing = nobody && (!ss14 || !qstrcmp(ss14, "none"));
+                QVERIFY2(w.signInVisible() == (nothing || !qstrcmp(byond, "held")), qPrintable(QString(byond) + ss14));
+                if (w.signInVisible()) QVERIFY(w.signInDialog()->findChild<QWidget*>("page")->isVisible());
+            }
+        // An account named for this run is not held.
+        PagerWindow w;
+        a.show(w, "signed in", "none");
+        w.setAutoSignIn(false);
+        w.askAtStart(true);
+        QVERIFY(!w.signInVisible() && w.page() == PagerWindow::ServersPage);
+    }
+    void setupShowsTheSs14Account() {
+        Accounts a(*this);
+        PagerWindow w;
+        const std::pair<const char*, const char*> says[] = {
+            {"none", "\u00b7 Space Station 14: not signed in"},
+            {"guest", "\u00b7 Space Station 14: playing as a guest"},
+            {"signed in", "\u2713 Space Station 14: Someone, signed in"},
+            {"ended", "\u2717 Space Station 14: Someone, the sign-in has"}};
+        for (const auto& [is, text] : says) {
+            a.show(w, "none", is);
+            QVERIFY2(w.checklistText().contains(text), qPrintable(w.checklistText()));
+        }
+    }
     void addedServerIsLabelledOnce() {
         PagerWindow w;
         account::Config cfg;
@@ -440,10 +730,12 @@ private slots:
         QCOMPARE(w.page(), PagerWindow::SignInPage);
         QCOMPARE(w.bookmarkCount(), 2);  // the list is on screen while signed out, as in BYOND
         w.selectBookmark(1);
-        QVERIFY(!w.joinEnabled());
-        QSignalSpy spy(&w, &PagerWindow::joinRequested);
+        QVERIFY(w.joinEnabled() && !w.warmEnabled());  // Join asks for the account
+        QSignalSpy spy(&w, &PagerWindow::joinRequested), needed(&w, &PagerWindow::accountNeeded);
         w.joinRow(1);
         QCOMPARE(spy.count(), 0);
+        QCOMPARE(needed.count(), 1);
+        QCOMPARE(needed.at(0).at(0).toString(), QString("127.0.0.1:6000"));
         QCOMPARE(w.statusText(), QString("Sign in, or choose Play as guest, to join a game."));
         w.findChild<QPushButton*>("guest")->click();
         w.setState(cfg, check(cfg));
@@ -711,8 +1003,127 @@ private slots:
         QVERIFY(forward("byond://127.0.0.1:53321"));
         QVERIFY(forward(""));
         QTRY_COMPARE(got, QStringList({"byond://127.0.0.1:53321", ""}));
+        // How a game ended that ran without it.
+        QStringList ended;
+        first.onGameEnded([&](const QString& addr, const GameEnd& end) {
+            ended << addr + " " + QString::number(end.code) + " " + QString::fromStdString(end.said) +
+                         (end.guest ? "(guest)" : "");
+        });
+        const std::string long_(8000, 'x');
+        for (const auto& [code, said] :
+             {std::pair<int, std::string>{13, "two\nlines \xe2\x80\xa6"}, {-1, ""}, {1, long_}}) {
+            auto f = std::async(std::launch::async, [&] {
+                return reportToRunning(name, "ss14://127.0.0.1:1212", {code, false, said, code < 0});
+            });
+            while (f.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready)
+                QCoreApplication::processEvents();
+            QVERIFY(f.get());
+        }
+        const QString at = "ss14://127.0.0.1:1212 ";
+        QTRY_COMPARE(ended, QStringList({at + "13 two\nlines \u2026", at + "-1 (guest)",
+                                         at + "1 " + QString::fromStdString(long_)}));
+        QCOMPARE(got.size(), 2);
+        QVERIFY(!reportToRunning(dir.path() + "/nobody", "ss14://127.0.0.1:1212", {13, false, {}}, 500));
         QVERIFY(!forwardToRunning(dir.path() + "/nobody", "", 500));
     }
+    // One that hangs: its socket takes connections, and nobody reads them. The waits of one start add up to one limit.
+    void aPagerThatHangsIsWaitedForOnce() {
+        QTemporaryDir dir;
+        const QString name = dir.path() + "/pager";
+        QStringList got;
+        InstanceServer hangs([&](const QString& link) { got << link; });
+        QVERIFY(hangs.listen(name));
+        RunningPager running(name, 1000);
+        QElapsedTimer t;
+        t.start();
+        QVERIFY(!running.forward("byond://127.0.0.1:1", 300));
+        const qint64 first = t.elapsed();
+        QVERIFY2(first >= 290 && first < 900, qPrintable(QString::number(first)));
+        QVERIFY(!running.forward("byond://127.0.0.1:1"));
+        const qint64 second = t.elapsed();
+        QVERIFY2(second >= 990, qPrintable(QString::number(second)));
+        QVERIFY(!running.report("ss14://127.0.0.1:1212", {}));
+        QVERIFY(!running.forward(""));
+        QVERIFY2(t.elapsed() < 1900, qPrintable(QString::number(t.elapsed())));
+        // Without a pager there is no wait, and the next question still has its time.
+        RunningPager later(dir.path() + "/later");
+        QVERIFY(!later.forward("", 3000));
+        InstanceServer s([&](const QString& link) { got << link; });
+        QVERIFY(s.listen(dir.path() + "/later"));
+        auto f = std::async(std::launch::async, [&] { return later.forward("byond://127.0.0.1:2"); });
+        while (f.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) QCoreApplication::processEvents();
+        QVERIFY(f.get());
+        QTRY_VERIFY(got.contains("byond://127.0.0.1:2"));
+    }
+    // Several that start at the same moment, each on a thread of its own as a stand-in for a process.
+    void onlyOneGetsTheName() {
+        for (int round = 0; round < 20; round++) {
+            QTemporaryDir dir;
+            const QString name = dir.path() + "/pager";
+            std::atomic<int> ready = 0, listening = 0;
+            std::vector<std::unique_ptr<QThread>> all;
+            for (int i = 0; i < 4; i++) {
+                all.emplace_back(QThread::create([&] {
+                    InstanceServer s([](const QString&) {});
+                    for (ready++; ready < 4;) std::this_thread::yield();
+                    if (!s.listen(name)) return void(ready++);
+                    listening++;
+                    for (ready++; ready < 8;) QThread::msleep(1);  // stays until all have tried
+                }));
+                all.back()->start();
+            }
+            for (auto& t : all) QVERIFY(t->wait(30000));
+            QCOMPARE(listening.load(), 1);
+        }
+    }
+#ifdef __linux__
+    void whichDisplayAnswers_data() {
+        QTest::addColumn<QByteArray>("x");
+        QTest::addColumn<QByteArray>("wayland");
+        QTest::addColumn<QByteArray>("platform");
+        QTest::addColumn<bool>("answers");
+        const QByteArray none, dead = ":4077", tcp = "127.0.0.1:4077.0";  // no such ports
+        QTest::newRow("dead") << dead << none << none << false;
+        QTest::newRow("dead, by its host") << tcp << none << none << false;
+        QTest::newRow("a host named unix") << QByteArray("unix:4077") << none << none << false;
+        QTest::newRow("no display at all") << QByteArray("nonsense") << none << none << false;
+        QTest::newRow("no display at all, wayland") << QByteArray("nonsense") << QByteArray("here") << none << true;
+        QTest::newRow("dead, xcb named") << dead << none << QByteArray("xcb") << false;
+        QTest::newRow("both dead") << dead << QByteArray("nobody") << none << false;
+        QTest::newRow("wayland") << dead << QByteArray("here") << none << true;
+        QTest::newRow("wayland, xcb named") << dead << QByteArray("here") << QByteArray("xcb") << false;
+        QTest::newRow("offscreen") << dead << none << QByteArray("offscreen") << true;
+        QTest::newRow("a form this does not know") << QByteArray("/tmp/launch/x:0") << none << none << true;
+    }
+    void whichDisplayAnswers() {
+        QFETCH(QByteArray, x);
+        QFETCH(QByteArray, wayland);
+        QFETCH(QByteArray, platform);
+        QFETCH(bool, answers);
+        QTemporaryDir dir;
+        QLocalServer here;
+        QVERIFY(here.listen(dir.path() + "/here"));
+        std::map<const char*, QByteArray> was;
+        const auto set = [](const char* v, const QByteArray& to) { to.isEmpty() ? qunsetenv(v) : qputenv(v, to); };
+        for (const auto& [v, to] :
+             std::initializer_list<std::pair<const char*, QByteArray>>{{"DISPLAY", x},
+                                                                       {"WAYLAND_DISPLAY", wayland},
+                                                                       {"QT_QPA_PLATFORM", platform},
+                                                                       {"XDG_RUNTIME_DIR", dir.path().toUtf8()},
+                                                                       { "WAYLAND_SOCKET",
+                                                                         {} }}) {
+            was[v] = qgetenv(v);
+            set(v, to);
+        }
+        const auto back = qScopeGuard([&] {
+            for (const auto& [v, to] : was) set(v, to);
+        });
+        QString name;
+        QVERIFY(displayNamed());
+        QCOMPARE(displayAnswers(&name), answers);
+        if (!answers) QCOMPARE(name, QString::fromUtf8(x));
+    }
+#endif
 #ifndef WIN32
     void aDeadPagersSocketIsReplaced() {
         QTemporaryDir dir;

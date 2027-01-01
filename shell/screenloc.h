@@ -31,6 +31,8 @@ struct ScreenLoc {
     // placement is unsupported, so a foreign plane master cannot select a plane.
     struct Target {
         QString map, location;
+        // As with other controls, case does not count.
+        bool on(const QString& name) const { return !map.compare(name, Qt::CaseInsensitive); }
     };
     static std::optional<Target> target(QString text) {
         if (text.size() > 256) return {};

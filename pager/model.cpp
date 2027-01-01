@@ -1,5 +1,6 @@
 #include "fugue_env.h"
 #include "pager/model.h"
+#include "pager/opendream.h"
 #include "platform/file.h"
 #include <filesystem>
 #include <cctype>
@@ -114,6 +115,12 @@ bool Status::hasKey() const {
     return false;
 }
 
+const AccountStatus* Status::of(AccountKind kind) const {
+    for (const auto& a : accounts)
+        if (a.kind == kind) return &a;
+    return nullptr;
+}
+
 Status check(const account::Config& cfg, const CheckOptions& opt) {
     Status st;
     st.account = cfg.account;
@@ -138,11 +145,25 @@ Status check(const account::Config& cfg, const CheckOptions& opt) {
         st.clientDesc = join(argv, " ");
     else
         st.clientErr = err;
+    st.openDream = openDreamHelper(opt.selfExe);
+    const AccountTools tools{cfg.keytxt, {}, st.openDream};
+    for (const AccountType* t : accountTypes())
+        if (t->available(tools)) st.accounts.push_back(t->status(cfg));
     return st;
 }
 
 std::optional<std::string> blocker(const Status& st, const account::Server& srv) {
     if (st.clientErr) return st.clientErr;
+    if (isOpenDream(srv.addr)) {  // the BYOND account plays no part there
+        if (st.openDream.empty()) return "OpenDream servers: this Fugue was built without support for them";
+        // The OpenDream program would go on as a guest. A sign-in it is handed in the environment comes before the saved one.
+        const AccountStatus* a = st.of(AccountKind::Ss14);
+        if (a && a->state == AccountState::Ended && !ss14HandedOver())
+            return "the Space Station 14 sign-in of " + a->name +
+                   " has ended \xe2\x80\x94 sign in again with `fugue-qt pager -login -ss14`, or play as a guest after "
+                   "`fugue-qt pager -logout -ss14`";
+        return std::nullopt;
+    }
     // Guests are never refused here: whether a world takes guests is the world's own setting, and the server refuses.
     if (st.account.empty()) return std::nullopt;
     if (st.keyTxtErr) return st.keyTxtErr;
@@ -157,7 +178,45 @@ std::optional<std::string> blocker(const Status& st, const account::Server& srv)
 std::optional<std::string> plainBlocker(const Status& st, const account::Server& srv) {
     if (!blocker(st, srv)) return std::nullopt;
     if (st.clientErr) return "Fugue's game window is missing from this install. Reinstall Fugue.";
+    if (isOpenDream(srv.addr) && st.openDream.empty())
+        return "This Fugue was built without support for OpenDream servers.";
+    if (isOpenDream(srv.addr)) return "Your Space Station 14 sign-in has ended. Sign in again to join this server.";
     return "Sign in again to play as " + st.account + ".";
+}
+
+bool blockedByAccount(const Status& st, const account::Server& srv) {
+    return blocker(st, srv) && !st.clientErr && !(isOpenDream(srv.addr) && st.openDream.empty());
+}
+
+ByondChoice choiceAtStart(const std::string& account, bool accountGiven, bool guestRemembered, bool autoSignIn) {
+    return {account.empty() && (accountGiven || guestRemembered), !account.empty() && !accountGiven && !autoSignIn};
+}
+
+AccountStatus accountNow(const Status& st, AccountKind kind, const ByondChoice& choice) {
+    const AccountStatus* a = st.of(kind);
+    AccountStatus s = a ? *a : AccountStatus{kind, AccountState::None, {}, {}};
+    if (kind != AccountKind::Byond) return s;
+    if (choice.held)
+        s.state = AccountState::None;
+    else if (st.account.empty())
+        s.state = choice.guest ? AccountState::Guest : AccountState::None;
+    return s;
+}
+
+bool needsAccount(const Status& st, const account::Server& srv, AccountState is) {
+    if (blocker(st, srv)) return blockedByAccount(st, srv);
+    if (accountFor(srv.addr) == AccountKind::Ss14 && ss14HandedOver()) return false;
+    return is != AccountState::SignedIn && is != AccountState::Guest;
+}
+
+std::string whySignIn(const Status& st, const account::Server& srv) {
+    return plainBlocker(st, srv).value_or("Sign in, or play as a guest, to join " + srv.name + ".");
+}
+
+bool joinsAsGuest(const Status& st, const account::Server& srv) {
+    if (accountFor(srv.addr) == AccountKind::Byond) return st.account.empty();
+    const AccountStatus* a = st.of(AccountKind::Ss14);
+    return !ss14HandedOver() && !(a && a->state == AccountState::SignedIn);
 }
 
 std::vector<std::string> checklist(const Status& st) {
@@ -191,6 +250,8 @@ std::string windowWording(std::string l) {
          "a copy"},
         {"  \xe2\x86\x92 run `fugue-qt pager -login`", "  \xe2\x86\x92 Sign in"},
         {"run `fugue-qt pager -login` (or press \"Sign in\")", "Sign in with this account"},
+        {"sign in again with `fugue-qt pager -login -ss14`, or play as a guest after `fugue-qt pager -logout -ss14`",
+         "Sign in again"},
     };
     for (const auto& [from, to] : kSay)
         for (size_t at; (at = l.find(from)) != std::string::npos;) l.replace(at, from.size(), to);
@@ -200,6 +261,15 @@ std::string windowWording(std::string l) {
 std::vector<std::string> windowChecklist(const Status& st) {
     std::vector<std::string> out = checklist(st);
     for (auto& l : out) l = windowWording(l);
+    if (const AccountStatus* a = st.of(AccountKind::Ss14)) {
+        const char* mark = a->handedOver || a->state == AccountState::SignedIn ? "\xe2\x9c\x93"
+                           : a->state == AccountState::Ended                   ? "\xe2\x9c\x97"
+                                                                               : "\xc2\xb7";
+        out.push_back(std::string(mark) + " Space Station 14: " +
+                      (a->handedOver                     ? kHandedOverAccount
+                       : a->state == AccountState::Guest ? "playing as a guest"
+                                                         : describeAccount(*a)));
+    }
     return out;
 }
 
@@ -231,6 +301,8 @@ std::string fmtDayMonth(int64_t sec) {  // day and month, e.g. "2 Jan", in UTC
 std::string renderList(const account::Config& cfg, const Status& st) {
     std::string o = "account:  " + (cfg.account.empty() ? std::string("(guest)") : cfg.account) + "\n";
     for (auto& ln : checklist(st)) o += "  " + ln + "\n";
+    if (const AccountStatus* a = st.of(AccountKind::Ss14))
+        o += "ss14:     " + (a->handedOver ? kHandedOverAccount : describeAccount(*a)) + "\n";
     o += "servers:\n";
     for (auto& s : cfg.sorted()) {
         std::string tag;

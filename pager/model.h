@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 #include "account/store.h"
+#include "pager/accounts.h"
 #include "pager/listing.h"
 #include "net/rscstore.h"
 
@@ -27,8 +28,12 @@ struct Status {
     bool hasIdentity = false;
     std::string clientDesc;
     std::optional<std::string> clientErr;
+    std::string openDream;                // the program that joins OpenDream servers, "" when it is not installed
+    std::vector<AccountStatus> accounts;  // of every kind this Fugue can use
+    bool operator==(const Status&) const = default;
 
     bool hasKey() const;
+    const AccountStatus* of(AccountKind kind) const;  // nullptr: not a kind this Fugue can use
 };
 
 // Gather the status for cfg.account (empty = guest). Reads $HOME-relative state only.
@@ -37,10 +42,29 @@ Status check(const account::Config& cfg, const CheckOptions& opt = {});
 std::optional<std::string> blocker(const Status& st, const account::Server& srv);
 // Plain-words version for the simple view. One sentence a player can act on: no file names, flags or protocol terms.
 std::optional<std::string> plainBlocker(const Status& st, const account::Server& srv);
+// Whether it is the account srv needs that stands in the way, so that signing in to it, or playing as a guest, helps.
+bool blockedByAccount(const Status& st, const account::Server& srv);
+// What this run adds to the files about the BYOND account. guest: without a saved account the player plays as one. held: the
+// saved one waits until the player confirms it, and nobody plays until then.
+struct ByondChoice {
+    bool guest = false, held = false;
+};
+// The choice a run begins with, from the two remembered settings (launch.h guestRemembered, autoSignIn). accountGiven: the
+// command line named the account, or a guest.
+ByondChoice choiceAtStart(const std::string& account, bool accountGiven, bool guestRemembered, bool autoSignIn);
+AccountStatus accountNow(const Status& st, AccountKind kind, const ByondChoice& choice);
+// Whether srv could be joined but for its account, when that stands as `is` says: nobody has signed in to it or chosen to play
+// as a guest, or it is no longer good.
+bool needsAccount(const Status& st, const account::Server& srv, AccountState is);
+// The sentence for that in the Sign in window.
+std::string whySignIn(const Status& st, const account::Server& srv);
+// Whether a join to srv as things are takes no account along.
+bool joinsAsGuest(const Status& st, const account::Server& srv);
 // The checklist lines, without the 2-space indent.
 std::vector<std::string> checklist(const Status& st);
-// The lines as the pager window shows them (Details > Setup). The window signs in itself, so the advice to run a login
-// command reads "Sign in". Nothing else differs. checklist() and `-list` keep the command-line wording.
+// The lines as the pager window shows them (Details > Setup), with one for the SS14 account where that can be used. The
+// window signs in itself, so the advice to run a login command reads "Sign in". checklist() and `-list` keep the
+// command-line wording.
 std::vector<std::string> windowChecklist(const Status& st);
 // The window's wording of a shared status/blocker line: points at this pager's own Sign in instead of the command-line tool.
 std::string windowWording(std::string line);

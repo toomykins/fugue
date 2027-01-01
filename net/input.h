@@ -113,10 +113,11 @@ struct CommandResult {
 
 // The dialog DreamSeeker opens for a missing verb argument.
 struct ArgPrompt {
-    enum Kind { Text, Message, Num, List } kind = Text;
+    enum Kind { Text, Message, Num, List, File } kind = Text;
     std::string title;                 // `Say "text"`: the line so far + the argument's token
     std::string message;               // the verb's own `set desc` (empty: no text above the field)
     bool allowNull = false;            // the mask carries null (0x80): the dialog has a None button (completeNull)
+    uint32_t types = 0;                // File: the argument's mask, which says what kinds of file it takes
     uint8_t ordinal = 0;               // List: the VerbExpansion ordinal (the argument's own Filter byte)
     std::vector<std::string> choices;  // List of atoms DreamSeeker lists itself (MissingArg::atoms): no VerbExpansion
 };
@@ -201,6 +202,10 @@ public:
     // None on a nullable argument's dialog: the argument goes out null (tag 0, kind 0, ref 0xffff), with no
     // ListResolve.
     static CommandResult completeNull(const MissingArg& m, bool haveSelf, const ArgResolver& atoms = {});
+    // The file picked in a File prompt, once the server has it (net/upload.h): its ResourceList place, or kNoFile when
+    // refused. Stock sends the verb then too, with a null, and the server does not run it.
+    static CommandResult completeFile(const MissingArg& m, uint32_t ordinal, const std::string& name,
+                                      const ArgResolver& atoms = {});
     // The server's S2C::ResolveReply answer to r: the argument becomes [kind][value] and the rest of the line is parsed
     // on (another list argument, a missing one, or the frames). A null answer (kind 0, value 0xffff) is the local
     // refusal. There is no fallback: nothing else is sent meanwhile, so a server that never answers never runs the

@@ -30,8 +30,10 @@
 namespace fugue::model {
 
 constexpr uint32_t kInputText = 0x0004, kInputNum = 0x0008, kInputNull = 0x0080, kInputMessage = 0x0800,
-                   kInputAnything = 0x1000, kInputColor = 0x020000;
+                   kInputAnything = 0x1000, kInputColor = 0x020000,
+                   kInputFiles = 0x0010 | 0x0200 | 0x0400;  // file, icon, sound
 constexpr uint8_t kInputFilterList = 0x40;
+constexpr bool inputWantsFile(uint32_t mask) { return (mask & kInputFiles) && !(mask & ~(kInputFiles | kInputNull)); }
 
 struct Prompt {
     enum Kind { Alert, Input } kind = Alert;
@@ -49,6 +51,8 @@ struct Prompt {
     bool multiline() const { return (typeMask & kInputMessage) != 0; }
     bool numeric() const { return (typeMask & kInputNum) != 0; }
     bool isColor() const { return (typeMask & kInputColor) != 0; }
+    // The player picks a file (net/upload.h). Its answer is the file's ResourceList place, by encodeInputValue.
+    bool wantsFile() const { return kind == Input && inputWantsFile(typeMask) && !inList; }
     bool nullable() const { return (typeMask & kInputNull) != 0; }
     // Whether stock DreamSeeker lets the player dismiss the prompt without an answer. Only an `as null|...` input() has a
     // Cancel button, and only there do Escape and the close box do anything (all three send the same null). An alert()
@@ -149,6 +153,8 @@ public:
     // The input() answer for an InputResolve the server answered with (kind, value). A not-in-list text comes back null
     // (`00 ffff0000`), sent as the null answer.
     static PromptReply resolvedInput(uint32_t id, uint8_t kind, uint32_t value);
+    // The input() answer for a file the server now has, or refused (net::kNoFile, which is null).
+    PromptReply answerFile(uint32_t id, uint32_t ordinal);
     // Null for a cancellable input (or an unknown id). For a prompt stock DreamSeeker cannot dismiss (Prompt::cancellable)
     // it returns an EMPTY reply (type 0, nothing to send) and the prompt stays pending, since the world's proc waits.
     // A withdrawn id also gets an empty reply.

@@ -129,6 +129,23 @@ private slots:
         }
         QCOMPARE(reads, 1);  // HTTP requests and subsequent ticks do not decode again
     }
+    void pageNameForAGameIcon() {
+        BrowseRscStore store;
+        store.put(10, "a.dmi", "bytes");
+        std::string bytes;
+        QCOMPARE(store.wantedAs(10), std::string());
+        store.declare("b.dmi", 10);
+        QCOMPARE(store.wantedAs(10), std::string());
+        store.declare("a.png", 10);
+        QVERIFY(!store.get("a.png", bytes));
+        QCOMPARE(store.wantedAs(10), std::string("a.png"));
+        store.put(10, store.wantedAs(10), "bytes");
+        QVERIFY(store.get("a.png", bytes));
+        QCOMPARE(bytes, std::string("bytes"));
+        QCOMPARE(store.wantedAs(10), std::string());
+        store.alias("c.png", 11);
+        QCOMPARE(store.wantedAs(11), std::string("c.png"));
+    }
     void ordinaryImagesAndBounds() {
         BrowseRecipeFiler filer;
         BrowseRscStore store;

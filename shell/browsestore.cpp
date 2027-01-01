@@ -23,10 +23,25 @@ bool BrowseRscStore::blind(const std::string& name) {
 void BrowseRscStore::declare(const std::string& name, uint32_t id) {
     std::lock_guard<std::mutex> g(mu_);
     if (name.empty()) {
-        if (!byId_.count(id)) anonPending_.insert(id);
+        unnamedAt_[id] = ++unnamed_;
+        if (!byId_.count(id))
+            anonPending_.insert(id);
+        else if (const auto n = idName_.find(id); n != idName_.end())
+            byBase_[baseName(n->second)] = id;
         return;
     }
+    named(name, id);
+}
+
+void BrowseRscStore::named(const std::string& name, uint32_t id) {
     nameToId_[name] = id;
+    if (!blind(name)) pageName_[id] = name;
+}
+
+std::string BrowseRscStore::wantedAs(uint32_t id) const {
+    std::lock_guard<std::mutex> g(mu_);
+    const auto it = pageName_.find(id);
+    return it == pageName_.end() || byId_.count(id) ? "" : it->second;
 }
 
 void BrowseRscStore::put(uint32_t id, const std::string& name, const std::string& bytes) {
@@ -36,13 +51,18 @@ void BrowseRscStore::put(uint32_t id, const std::string& name, const std::string
     byId_[id] = bytes;
     if (!name.empty()) {
         idName_[id] = name;
-        byBase_[baseName(name)] = id;
+        const auto order = [&](uint32_t i) {
+            const auto at = unnamedAt_.find(i);
+            return at == unnamedAt_.end() ? 0 : at->second;
+        };
+        const auto [was, first] = byBase_.emplace(baseName(name), id);
+        if (!first && order(id) >= order(was->second)) was->second = id;
     }
 }
 
 void BrowseRscStore::alias(const std::string& aliasName, uint32_t id) {
     std::lock_guard<std::mutex> g(mu_);
-    if (!aliasName.empty()) nameToId_[aliasName] = id;
+    if (!aliasName.empty()) named(aliasName, id);
 }
 
 bool BrowseRscStore::get(const std::string& name, std::string& bytes) const {
