@@ -193,11 +193,11 @@ int main(int argc, char** argv) {
         const QString guestByond = home.path() + "/.fugue/qt/pager-guest", guestSs14 = guestByond + "-ss14";
         const std::string longName = "Someone With A Name 32 Letters L";
         account::Config servers = cfg;
-        account::Server od, far;
+        account::Server od, distant;
         od.name = "Dream station", od.addr = "ss14://10.0.0.6:1212";
-        far.name = far.addr = "a-very-long-host-name-for-a-server.somewhere.in.a.long.domain.example.com:7777";
+        distant.name = distant.addr = "a-very-long-host-name-for-a-server.somewhere.in.a.long.domain.example.com:7777";
         servers.servers.push_back(od);
-        servers.servers.push_back(far);
+        servers.servers.push_back(distant);
         ServerInfo said;  // by the ss14:// server
         // byond: an account's name, "guest" or ""; ss14: the same, with the end of the sign-in.
         auto shot = [&](const char* name, const std::string& byond, const QByteArray& ss14, const char* end,
