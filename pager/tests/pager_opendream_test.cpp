@@ -31,6 +31,9 @@ private slots:
         qputenv("HOME", home_.path().toUtf8());
         for (auto v : {"FUGUE_PAGER_CONFIG", "FUGUE_CLIENT", "FUGUE_OPENDREAM", "FUGUE_SS14_AUTH"}) qunsetenv(v);
         helper_ = home_.path().toStdString() + "/bin/helper";
+#ifdef WIN32
+        helper_ += ".exe";  // what makes it a program there
+#endif
     }
     void addresses_data() {
         QTest::addColumn<QString>("in");

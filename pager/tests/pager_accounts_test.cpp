@@ -17,6 +17,11 @@ using namespace fugue;
 using namespace fugue::pager;
 
 namespace {
+#ifdef WIN32
+const char* const kHelper = "bin/helper.exe";  // the ending makes it a program there
+#else
+const char* const kHelper = "bin/helper";
+#endif
 const char* const kSecretVars[] = {"FUGUE_BYOND_PASSWORD", "FUGUE_SS14_PASSWORD", "FUGUE_SS14_CODE",
                                    "ROBUST_AUTH_TOKEN"};
 std::string day(int fromNow) {
@@ -59,8 +64,8 @@ class PagerAccounts : public QObject {
 
     // The OpenDream program: named to the pager, and started with or without the word `opendream` in front.
     void helperProgram(const QByteArray& script) {
-        program("bin/helper", "[ \"$1\" = opendream ] && shift\n" + script);
-        qputenv("FUGUE_OPENDREAM", at("bin/helper").toUtf8());
+        program(kHelper, "[ \"$1\" = opendream ] && shift\n" + script);
+        qputenv("FUGUE_OPENDREAM", at(kHelper).toUtf8());
     }
 
 private slots:
@@ -75,7 +80,7 @@ private slots:
         qputenv("FUGUE_SS14_AUTH", "http://127.0.0.1:1/");
         program("bin/game", "exit 0\n");
         qputenv("FUGUE_CLIENT", at("bin/game").toUtf8());
-        helper_ = at("bin/helper").toStdString();
+        helper_ = at(kHelper).toStdString();
     }
 
     void theServerDecides() {
@@ -276,7 +281,7 @@ private slots:
             "[ \"$pw\" = pw ] || { echo 'fugue_opendream: Invalid login credentials'; exit 1; }\n"
             "mkdir -p \"$3\"\nprintf 's\\n%s\\nid\\n2999-01-01T00:00:00Z\\ntoken\\n' \"$5\" > \"$3/ss14-account\"\n");
         QVERIFY(rememberGuest(true, nullptr, AccountKind::Ss14));
-        AccountCommand c{AccountKind::Ss14, false, "Someone", {.keytxt = {}, .hubAddr = {}, .helper = helper_}};
+        AccountCommand c{AccountKind::Ss14, false, "Someone", {.keytxt = {}, .hubAddr = {}, .helper = helper_ }};
         int asked = 0;
         const Prompt wrong = [&](const std::string&) { return asked++, "no"; };
         QCOMPARE(runAccountCommand(c, {}, wrong), 1);

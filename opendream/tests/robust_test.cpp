@@ -691,7 +691,8 @@ private slots:
         QCOMPARE(all.size(), size_t(2));
         QCOMPARE(all[0].id, 21u);
         QCOMPARE(all[0].name, std::string("the crate"));
-        QCOMPARE(all[0].icon, -7);
+        QVERIFY(all[0].icon == -7 && !all[1].icon);
+        QVERIFY(all[1].layer == -1 && all[1].plane == -32767);  // as its wearer's
         QCOMPARE(all[0].iconState, std::string("open"));
         QCOMPARE(all[0].pixelX, -3);
         QCOMPARE(all[0].pixelY, 40);

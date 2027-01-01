@@ -889,12 +889,12 @@ void Player::look(uint32_t id) {
 
     bs_look l{};
     l.icon = BS_NO_ICON;
-    if (a.icon >= 0) {
-        if (auto it = files_.find(a.icon); it != files_.end()) {
+    if (a.icon) {
+        if (auto it = files_.find(*a.icon); it != files_.end()) {
             l.icon = it->second;
         } else {
             l.icon_missing = 1;
-            waiting_[a.icon].push_back(id);
+            waiting_[*a.icon].push_back(id);
         }
     }
     std::vector<bs_filter> filters;
@@ -955,8 +955,7 @@ void Player::fetch() {
     do {
         n = bs_wanted(byond_, ids, 256);
         for (int i = 0; i < n; i++)
-            if (const Look* l = world_->find(ids[i]); l && l->icon >= 0 && asked_.insert(l->icon).second)
-                request(l->icon);
+            if (const Look* l = world_->find(ids[i]); l && l->icon && asked_.insert(*l->icon).second) request(*l->icon);
     } while (n == 256);
 }
 

@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
         const play::Look l = find("crate").look;
         if (l.icon == play::kNone || l.overlays.size() != 1) return false;
         const play::Look hat = c->look(l.overlays[0]);
-        return l.rgba == 0x800080ff && l.layer == 3.5f && hat.icon == l.icon && hat.state == "hat";
+        return l.rgba == 0x800080ff && l.layer == 3.5f && hat.icon == l.icon && hat.state == "hat" && hat.layer < 0;
     });
     check(!find("hidden").x, "an invisible obj is not sent");
     until("filters", [&] {

@@ -138,7 +138,7 @@ public:
 }  // namespace
 
 bool InstanceServer::listen(const QString& name) {
-    const NameLock lock((name.startsWith('/') ? name : QDir::tempPath() + "/" + name) + ".lock");
+    const NameLock lock((QDir::isAbsolutePath(name) ? name : QDir::tempPath() + "/" + name) + ".lock");
     QLocalSocket probe;  // listen() would take the name over even from a live pager
     probe.connectToServer(name);
     if (probe.waitForConnected(1000)) return false;
