@@ -68,8 +68,8 @@ DESTDIR="$appdir" cmake --install "$build"
 id=io.github.toomykins.Fugue
 export QMAKE="$qt/bin/qmake"
 export LD_LIBRARY_PATH="$qt/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# Wayland sessions need the Wayland platform plugins; the xcb one is always deployed.
-export EXTRA_PLATFORM_PLUGINS="libqwayland-generic.so;libqwayland-egl.so;libqoffscreen.so"   # offscreen: the CI smoke test
+# Wayland sessions need the Wayland platform plugin; the xcb one is always deployed.
+export EXTRA_PLATFORM_PLUGINS="libqwayland.so;libqoffscreen.so"   # offscreen: the CI smoke test
 export EXTRA_QT_PLUGINS="wayland-decoration-client;wayland-graphics-integration-client;wayland-shell-integration;xcbglintegrations;tls"
 ( cd "$work" && ./linuxdeploy-x86_64.AppImage --appdir "$appdir" --plugin qt \
     --executable "$appdir/usr/bin/fugue-qt" \
