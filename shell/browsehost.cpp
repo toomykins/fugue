@@ -1419,8 +1419,8 @@ QString BrowseHost::handleCall(BrowserPane* from, const model::ByondUrl& u) {
 #if FUGUE_HTML_WEBENGINE
     } else if (u.path == "__fileTooLarge") {
         if (from) pageFiles_->refuseTooLarge(from, QString::fromStdString(u.get("name")));
-#endif
         return {};
+#endif
     } else if (u.path == "winget") {
         QString cb = QString::fromStdString(u.get("callback"));
         if (cb.isEmpty()) {

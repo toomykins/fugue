@@ -151,7 +151,9 @@ private:
         bool byWindow = true;  // adoptControl
     };
     BrowserPane* makePane(QWidget* parent);
+#if FUGUE_HTML_WEBENGINE
     void openForPage(BrowserPane* opener, QWebEngineNewWindowRequest& request);
+#endif
     Slot* slotFor(const QString& window);
     const Slot* slotFor(const QString& window) const;
     void show(Slot& s, const QString& html);
@@ -168,7 +170,9 @@ private:
     QWidget* anchor_;
     QWebEngineProfile* profile_ = nullptr;
     QLockFile* storageLock_ = nullptr;
+#if FUGUE_HTML_WEBENGINE
     PageFiles* pageFiles_ = nullptr;
+#endif
     std::shared_ptr<BrowseRscStore> store_ = std::make_shared<BrowseRscStore>();
     LocalOrigin* origin_ = nullptr;
     std::shared_ptr<skin::LiveSkin> live_;

@@ -25,7 +25,7 @@
 #include <cstdio>
 #include "fugue_version.h"
 #include "app/sessionworker.h"
-#ifndef Q_OS_ANDROID
+#if FUGUE_HTML_WEBENGINE
 #include "app/websandbox.h"
 #endif
 #include "shell/compactmode.h"
@@ -122,7 +122,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         format.setSwapInterval(0);
         QSurfaceFormat::setDefaultFormat(format);
     }
-#ifndef Q_OS_ANDROID
+#if FUGUE_HTML_WEBENGINE
     fugue::startWebEngine();
     if (!fugue::webPagesSandboxed()) {
         if (!qEnvironmentVariableIsEmpty("APPIMAGE"))

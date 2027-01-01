@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QEvent>
 #include <QEventLoop>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QKeyEvent>
@@ -199,7 +200,12 @@ void FileSaver::showNext() {
     if (busy_ || files_.empty()) return;
     busy_ = true;
     const File& f = files_.front();
+#ifdef Q_OS_ANDROID
+    // The copy is not under the FileProvider's paths, so no app could open it: a file is only saved.
+    const QString kind;
+#else
     const QString kind = f.action == "run" ? openableKind(f.name, f.data) : QString();
+#endif
     if (kind.isEmpty())
         saveAs();
     else
@@ -250,6 +256,15 @@ void FileSaver::saveAs() {
         const QStringList paths = d->selectedFiles();
         const bool save = result == QDialog::Accepted && !paths.isEmpty();
         if (save) {
+#ifdef Q_OS_ANDROID
+            // The picker answers with a content:// URI: it names no folder to remember, and QSaveFile cannot rename onto it.
+            QFile out(paths[0]);
+            const bool written = out.open(QIODevice::WriteOnly | QIODevice::Truncate) && out.write(data) == data.size();
+            out.close();
+            if (!written || out.error() != QFileDevice::NoError)
+                emit failed(
+                    tr("Could not save %1: %2").arg(paths[0].toHtmlEscaped(), out.errorString().toHtmlEscaped()));
+#else
             dir_ = QFileInfo(paths[0]).absolutePath();
             QSaveFile out(paths[0]);
             if (!out.open(QIODevice::WriteOnly) || out.write(data) != data.size() || !out.commit())
@@ -257,6 +272,7 @@ void FileSaver::saveAs() {
                     tr("Could not save %1: %2").arg(paths[0].toHtmlEscaped(), out.errorString().toHtmlEscaped()));
             else
                 markFromInternet(paths[0]);  // some disks hold no marks; the file is saved all the same
+#endif
         }
         d->deleteLater();
         next(save);
