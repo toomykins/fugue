@@ -1489,6 +1489,7 @@ window "chatpane"
         QCoreApplication::processEvents();
         w.syncFromLive();
         refreshMenu();
+        if (QTest::currentTestFailed()) return;  // no Menu button: do not read it
         QCOMPARE(text->height(), nativeRowHeight);
         QCOMPARE(infoMode->height(), nativeRowHeight);
         QCOMPARE(menu->height(), nativeRowHeight);
@@ -1517,6 +1518,7 @@ window "chatpane"
         QCoreApplication::processEvents();
         w.syncFromLive();
         refreshMenu();
+        if (QTest::currentTestFailed()) return;  // no Menu button: do not read it
         checkToolbarCentered(true, false);
         assertChatAboveFooter();
         QVERIFY(!chat->geometry().intersects(QRect(status->geometry().topLeft(), status->geometry().size())));
