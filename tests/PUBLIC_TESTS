@@ -24,6 +24,8 @@ tests/cauth_test.cpp
 tests/privatefile.h
 tests/headlessacks_test.cpp
 tests/outputtarget_test.cpp
+tests/ownmemory_test.cpp
+tests/websandbox_test.cpp
 tests/prompt_stat_test.cpp
 tests/reconnect_test.cpp
 tests/rscstore_test.cpp
@@ -73,17 +75,24 @@ shell/tests/urlopener_test.cpp
 # --- account and pager (temp HOME, synthetic identities)
 account/tests/account_codec_test.cpp
 account/tests/account_formats_test.cpp
+pager/tests/pager_accounts_test.cpp
 pager/tests/pager_cache_test.cpp
 pager/tests/pager_clientaccount_test.cpp
 pager/tests/pager_dsargv_test.cpp
 pager/tests/pager_launch_test.cpp
 pager/tests/pager_listing_test.cpp
 pager/tests/pager_model_test.cpp
+pager/tests/pager_opendream_test.cpp
+pager/tests/fakesigninhub.h
 pager/tests/pager_signin_test.cpp
+pager/tests/pager_signindialog_test.cpp
 pager/tests/pager_target_test.cpp
 pager/tests/pager_ui_test.cpp
 # --- hub politeness
 pager/tests/pager_hubthrottle_test.cpp
+
+# --- OpenDream servers: the suites, and odtest.sh and probe.sh, which need a built OpenDream
+opendream/tests/
 
 # --- added to ship PR #32's tests (sync gap)
 shell/tests/affinefixture.h

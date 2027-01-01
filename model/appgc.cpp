@@ -18,16 +18,28 @@ void chainAppids(const Atom::Chain& c, std::unordered_set<uint32_t>& out) {
         out.insert(st.to);
     }
 }
+
+void usedAppids(const World::Uses& uses, std::unordered_set<uint32_t>& out) {
+    for (const auto& [id, n] : uses.n) out.insert(id);
+}
+
+template <class Table>
+void usedAppids(World::Uses& uses, const Table& table, std::unordered_set<uint32_t>& out) {
+    if (uses.total != table.size()) {
+        uses = {};
+        for (const auto& [k, id] : table) uses.add(id);
+    }
+    usedAppids(uses, out);
+}
 }  // namespace
 
-void collectAppearanceRoots(const Session& s, std::unordered_set<uint32_t>& roots) {
+void collectAppearanceRoots(const Session& s, std::unordered_set<uint32_t>& roots, std::vector<uint32_t>* absent) {
     const World& w = s.world();
-    for (const auto& [k, a] : w.atoms) {
-        roots.insert(a.appid);
-        if (!a.chain.steps.empty()) chainAppids(a.chain, roots);
-    }
-    for (const auto& [k, id] : w.tiles) roots.insert(id);
-    for (const auto& [k, id] : w.refBind) roots.insert(id);
+    const World::AtomIndex& atoms = w.atomIndex();
+    usedAppids(atoms.uses, roots);
+    for (uint32_t key : atoms.chained) chainAppids(w.atoms.at(key).chain, roots);
+    usedAppids(w.tileUses, w.tiles, roots);
+    usedAppids(w.refBindUses, w.refBind, roots);
     for (const auto& [k, id] : w.turfBinds) roots.insert(id);
     for (const auto& [k, id] : w.usrContents) roots.insert(id);
     for (const auto& [k, id] : w.hudAppid) roots.insert(id);
@@ -46,7 +58,10 @@ void collectAppearanceRoots(const Session& s, std::unordered_set<uint32_t>& root
         uint32_t id = work.back();
         work.pop_back();
         auto it = w.appearances.find(id);
-        if (it == w.appearances.end()) continue;
+        if (it == w.appearances.end()) {
+            if (absent) absent->push_back(id);
+            continue;
+        }
         for (const auto* list : {&it->second.fields.overlays, &it->second.fields.underlays})
             for (uint32_t c : *list)
                 if (roots.insert(c).second) work.push_back(c);
@@ -58,20 +73,23 @@ bool AppearanceGc::fromEnv() {
     return !(e && e[0] == '0');
 }
 
-void AppearanceGc::collect(Session& s, std::vector<ResyncFrame>& out) {
+void AppearanceGc::collect(Session& s, const std::unordered_set<uint32_t>& roots, std::vector<ResyncFrame>& out) {
     World& w = s.worldMut();
     const uint64_t tick = w.resync.tick;
     lastGcTick_ = tick;
     gcApps_ = w.resync.appearances;
-    std::unordered_set<uint32_t> roots;
-    collectAppearanceRoots(s, roots);
     std::vector<uint32_t> dead;
-    for (const auto& [id, a] : w.appearances)
-        if (!roots.count(id) && tick - std::max(a.namedTick, a.heldTick) >= kAppIdleTicks) dead.push_back(id);
+    for (const auto& [id, a] : w.appearances) {
+        if (tick - std::max(a.namedTick, a.heldTick) < kAppIdleTicks || roots.count(id)) continue;
+        if (tick - lastScanTick_ < kAppIdleTicks && held_.count(id)) continue;  // held until the last scan
+        dead.push_back(id);
+    }
     if (dead.size() <= kAppGcMinFree) return;
     for (uint32_t id : dead) {
         w.appearances.erase(id);
+        if (w.changes.on) w.changes.appearances.insert(id);
         w.layer2Appids.erase(id);
+        w.targetAppids.erase(id);
         asked_.erase(id);
     }
     erasedTotal_ += dead.size();
@@ -90,27 +108,34 @@ std::vector<ResyncFrame> AppearanceGc::step(Session& s) {
     if (!on_) return out;
     World& w = s.worldMut();
     const uint64_t tick = w.resync.tick;
-    if (tick - lastGcTick_ >= kAppMinGcGap && (tick - lastGcTick_ >= 1024 || w.resync.appearances - gcApps_ > 500))
-        collect(s, out);
-    if (tick - lastScanTick_ < kAppScanTicks) return out;
-    lastScanTick_ = tick;
+    const bool collects =
+        tick - lastGcTick_ >= kAppMinGcGap && (tick - lastGcTick_ >= 1024 || w.resync.appearances - gcApps_ > 500);
+    const bool scans = tick - lastScanTick_ >= kAppScanTicks;
+    if (!collects && !scans) return out;
     std::unordered_set<uint32_t> roots;
-    collectAppearanceRoots(s, roots);
-    for (uint32_t id : roots)
-        if (auto it = w.appearances.find(id); it != w.appearances.end()) it->second.heldTick = tick;
+    roots.reserve(held_.size() + held_.size() / 8);
+    std::vector<uint32_t> absent;
+    collectAppearanceRoots(s, roots, &absent);
+    if (collects) collect(s, roots, out);
+    if (!scans) return out;
+    // Only those no longer held need the tick they were last seen held at; for the others it is this scan.
+    for (uint32_t id : held_)
+        if (!roots.count(id))
+            if (auto it = w.appearances.find(id); it != w.appearances.end()) it->second.heldTick = lastScanTick_;
+    lastScanTick_ = tick;
+    held_ = std::move(roots);
     if (erasedTotal_ == 0) return out;
     // A held reference whose appearance is absent, on two scans running, is built blank in stock and polled. (One scan
     // would also poll a bind that arrives a frame ahead of its Appearance.)
     std::set<uint32_t> missing;
     for (auto it = goneIds_.begin(); it != goneIds_.end();)
         it = w.appearances.count(*it) ? goneIds_.erase(it) : std::next(it);
-    for (uint32_t id : roots)
-        if (!w.appearances.count(id) && !goneIds_.count(id) && suspect_.count(id)) missing.insert(id);
+    for (uint32_t id : absent)
+        if (!goneIds_.count(id) && suspect_.count(id)) missing.insert(id);
     suspect_.clear();
-    for (uint32_t id : roots)
-        if (!w.appearances.count(id)) suspect_.insert(id);
+    suspect_.insert(absent.begin(), absent.end());
     for (auto it = asked_.begin(); it != asked_.end();)
-        it = roots.count(it->first) && !w.appearances.count(it->first) ? std::next(it) : asked_.erase(it);
+        it = held_.count(it->first) && !w.appearances.count(it->first) ? std::next(it) : asked_.erase(it);
     ResyncFrame f;
     f.type = C2S::AppearancePoll;
     for (uint32_t id : missing) {

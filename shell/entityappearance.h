@@ -9,7 +9,7 @@ struct EntityAppearanceFields {
     bool hasPlane = false;
     int dir = 0, plane = 0;
     uint16_t visFlags = 0;
-    QPoint offset;
+    QPoint offset, iconShift;
     std::array<float, 4> tint{1, 1, 1, 1};
     std::vector<uint32_t> underlays, overlays;
     ColorMatrix color = identityColor;

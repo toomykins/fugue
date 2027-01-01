@@ -16,6 +16,7 @@ namespace fugue::model {
 inline void setFields(Appearance& ap, std::string_view json) {
     const JVal v = parseJson(json);
     proto::Appearance a;
+    ap.definition = 0;  // by hand
     a.iconResID = ap.fields.iconResID;
     a.iconState = ap.fields.iconState;
     a.layerBits = ap.fields.layerBits;

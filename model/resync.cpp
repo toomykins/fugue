@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <unordered_map>
 
 namespace fugue::model {
@@ -10,6 +11,25 @@ namespace {
 Atom* record(World& w, uint32_t id, bool mobs) {
     auto a = w.atoms.find(id | (mobs ? kRegistryA : 0u));
     return a == w.atoms.end() || w.resync.freed.count(a->first) ? nullptr : &a->second;
+}
+
+void setBacklink(World& w, uint32_t key, Atom& a, uint32_t id) {
+    a.backlink = id;
+    if (id != 0xffff)
+        w.atomIndex_.backlinked.insert(key);
+    else
+        w.atomIndex_.backlinked.erase(key);
+}
+
+// Back to none, for every record of one table.
+void clearBacklinks(World& w, bool mobs) {
+    w.atomIndex();
+    auto& linked = w.atomIndex_.backlinked;
+    const auto from = mobs ? linked.lower_bound(kRegistryA) : linked.begin(),
+               to = mobs ? linked.end() : linked.lower_bound(kRegistryA);
+    for (auto key = from; key != to; ++key)
+        if (auto a = w.atoms.find(*key); a != w.atoms.end()) a->second.backlink = 0xffff;
+    linked.erase(from, to);
 }
 
 // One cell list put in Bind order, in place. Below 51 records, each record in turn moves to just before the nearest
@@ -47,7 +67,7 @@ void chainOrder(World& w, std::vector<uint32_t>& l, bool mobs) {
             if (p == pos.end()) break;
             at = p->second;
             if (at <= i) break;
-            if (Atom* a = record(w, cur, mobs)) a->backlink = b->second;
+            if (Atom* a = record(w, cur, mobs)) setBacklink(w, cur | (mobs ? kRegistryA : 0u), *a, b->second);
             cur = b->second;
         }
         if (Atom* a = record(w, cur, mobs)) a->backlink = 0xffff;
@@ -83,24 +103,78 @@ void chainOrder(World& w, std::vector<uint32_t>& l, bool mobs) {
 void refillCells(World& w, bool mobs) {
     auto& cells = mobs ? w.cellMobs : w.cellObjs;
     cells.clear();
-    for (auto it = w.atoms.rbegin(); it != w.atoms.rend(); ++it)
-        if (bool(it->first & kRegistryA) == mobs && it->second.hasPos && !w.resync.freed.count(it->first))
-            cells[{it->second.x, it->second.y, it->second.z}].push_back(it->first & ~kRegistryA);
+    const auto& placed = w.atomIndex().placed;
+    const auto split = placed.lower_bound(kRegistryA);
+    const auto from = std::make_reverse_iterator(mobs ? placed.end() : split),
+               to = std::make_reverse_iterator(mobs ? split : placed.begin());
+    for (auto key = from; key != to; ++key)
+        if (!w.resync.freed.count(*key)) {
+            const Atom& a = w.atoms.at(*key);
+            cells[{a.x, a.y, a.z}].push_back(*key & ~kRegistryA);
+        }
     for (auto& [cell, l] : cells) chainOrder(w, l, mobs);
+}
+
+// What refilling everything would give, from the objs touched since the last relink: a back-link depends on the binders
+// alone, and a cell's list on the back-links and Binds of what stands in it.
+void relinkTouchedObjs(World& w) {
+    auto& x = w.atomIndex_;
+    const auto link = [&](uint32_t key) {
+        const auto a = w.atoms.find(key);
+        if (a == w.atoms.end()) return;
+        uint32_t lowest = 0xffff;
+        if (const auto by = x.binders.find(key); by != x.binders.end() && !w.resync.freed.count(key))
+            for (uint32_t binder : by->second)
+                if (!w.resync.freed.count(binder)) {
+                    lowest = binder;
+                    break;
+                }
+        setBacklink(w, key, a->second, lowest);
+    };
+    for (uint32_t key : x.relinkKeys) {
+        link(key);
+        if (const auto at = x.where.find(key); at != x.where.end()) x.relinkCells.insert(at->second);
+    }
+    for (const auto& cell : x.relinkCells) {
+        std::vector<uint32_t> list;
+        if (const auto at = x.cells.find(cell); at != x.cells.end())
+            for (uint32_t key : at->second)
+                if (!(key & kRegistryA) && !w.resync.freed.count(key)) list.push_back(key);
+        if (list.empty()) {
+            w.cellObjs.erase(cell);
+            continue;
+        }
+        std::sort(list.begin(), list.end(), std::greater<uint32_t>());
+        for (uint32_t key : list) link(key);
+        chainOrder(w, list, false);
+        w.cellObjs[cell] = std::move(list);
+    }
 }
 }  // namespace
 
 void relinkObjs(World& w) {
+    auto& x = w.atomIndex_;
+    w.atomIndex();
+    if (!x.relinkAll) {
+        relinkTouchedObjs(w);
+        x.relinkKeys.clear();
+        x.relinkCells.clear();
+        w.resync.relinkObjs = false;
+        return;
+    }
     // Back-links first: an obj's back-link is the lowest id of the objs whose Bind names it, placed or not, and 0xffff
     // when none does. Only the relinks write it, so between them it is stale.
-    for (auto& [key, a] : w.atoms)
-        if (!(key & kRegistryA)) a.backlink = 0xffff;
-    for (auto it = w.atoms.rbegin(); it != w.atoms.rend(); ++it) {
-        if (it->first & kRegistryA || it->second.bindOther == 0xffff || w.resync.freed.count(it->first)) continue;
-        auto t = w.atoms.find(it->second.bindOther);
-        if (t != w.atoms.end() && !w.resync.freed.count(t->first)) t->second.backlink = it->first;
+    clearBacklinks(w, false);
+    const auto& binding = w.atomIndex().binding;
+    for (auto key = binding.rbegin(); key != binding.rend(); ++key) {
+        if (*key & kRegistryA || w.resync.freed.count(*key)) continue;
+        auto t = w.atoms.find(w.atoms.at(*key).bindOther);
+        if (t != w.atoms.end() && !w.resync.freed.count(t->first)) setBacklink(w, t->first, t->second, *key);
     }
     refillCells(w, false);
+    x.relinkKeys.clear();
+    x.relinkCells.clear();
+    x.relinkAll = false;
     w.resync.relinkObjs = false;
 }
 
@@ -114,13 +188,15 @@ void relinkMobs(World& w) {
 // Back-links from the placed binders only, then every cell list of that table put in Bind order where it stands: the
 // relink for a frame that carried Bind entries but no New or Pos ones. The one place a mob's back-link is computed.
 static void relinkBindsOnly(World& w, bool mobs) {
-    for (auto& [key, a] : w.atoms)
-        if (bool(key & kRegistryA) == mobs) a.backlink = 0xffff;
-    for (auto it = w.atoms.rbegin(); it != w.atoms.rend(); ++it) {
-        if (bool(it->first & kRegistryA) != mobs || !it->second.hasPos || it->second.bindOther == 0xffff) continue;
-        if (w.resync.freed.count(it->first)) continue;
-        auto t = w.atoms.find(it->second.bindOther | (mobs ? kRegistryA : 0u));
-        if (t != w.atoms.end() && !w.resync.freed.count(t->first)) t->second.backlink = it->first & ~kRegistryA;
+    clearBacklinks(w, mobs);
+    if (!mobs) w.atomIndex_.relinkAll = true;
+    const auto& binding = w.atomIndex().binding;
+    for (auto key = binding.rbegin(); key != binding.rend(); ++key) {
+        const Atom& a = w.atoms.at(*key);
+        if (bool(*key & kRegistryA) != mobs || !a.hasPos || w.resync.freed.count(*key)) continue;
+        auto t = w.atoms.find(a.bindOther | (mobs ? kRegistryA : 0u));
+        if (t != w.atoms.end() && !w.resync.freed.count(t->first))
+            setBacklink(w, t->first, t->second, *key & ~kRegistryA);
     }
     for (auto& [cell, l] : mobs ? w.cellMobs : w.cellObjs) chainOrder(w, l, mobs);
 }
@@ -196,6 +272,7 @@ void ResyncPoller::gc(World& w) {
         if (dead.size() <= kGcMinFree) continue;
         for (uint32_t key : dead) {
             w.resync.freed.insert(key);
+            w.touched(key);
             (mobs ? markMob_ : markObj_).erase(key & ~kRegistryA);
         }
         counter_ = 1;

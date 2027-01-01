@@ -288,7 +288,8 @@ struct Appearance {  // S2C::Appearance
     int16_t plane = 0;
     bool hasPixelOffsets = false;  // 0x8: pixel_x, pixel_y, pixel_w, pixel_z
     int16_t pixelX = 0, pixelY = 0, pixelW = 0, pixelZ = 0;
-    bool hasGlideSize = false;  // 0x10
+    int16_t iconW = 0, iconZ = 0;  // 0x8000: moves the icon alone, not its overlays or maptext
+    bool hasGlideSize = false;     // 0x10
     uint32_t glideSizeBits = 0;
     bool hasTransform = false;  // 0x20: a, b, c, d, e, f
     std::array<uint32_t, 6> transformBits{};

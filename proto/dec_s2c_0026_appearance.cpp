@@ -7,9 +7,8 @@
 //   [layer f32][screen_loc cstr] [vars_mask: u8, or u32 re-read from the same offset iff first byte & 0x80]
 //   payloads for each set mask bit in ascending bit order (see varWidth below).
 //
-// Layout follows the client's appearance handler. A filter record with type 0 ends the chain early; the record is
-// dropped. Anything not fully accounted for (short body, unterminated cstr, mask bits above 0xffff, bytes left over)
-// throws rather than guessing a framing.
+// A filter record with type 0 ends the chain early; the record is dropped. Anything not fully accounted for (short body,
+// unterminated cstr, mask bits above 0xffff, bytes left over) throws rather than guessing a framing.
 #include "proto/registry.h"
 
 namespace fugue::proto {
@@ -79,6 +78,7 @@ std::vector<Appearance::Filter> readFilters(Reader& r) {
                 f.str = r.cstr();
             else
                 r.take(size_t(w));
+            if (bit == 0x4000 && r.since(start).back() != 0) r.take(24);  // a transform that places: its six cells
         }
         auto params = r.since(start);
         f.params.assign(params.begin(), params.end());
@@ -138,6 +138,9 @@ Appearance decodeAppearance(State& st, ByteSpan body) {
                 m.pixelY = d.s16();
                 m.pixelW = d.s16();
                 m.pixelZ = d.s16();
+            } else if (bit == 0x8000) {
+                m.iconW = d.s16();
+                m.iconZ = d.s16();
             } else if (bit == 0x10) {
                 m.hasGlideSize = true;
                 m.glideSizeBits = d.u32();

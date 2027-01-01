@@ -33,12 +33,16 @@
 #include "model/world.h"
 #include "net/input.h"
 #include "net/reconnect.h"
+#include "net/upload.h"
 #include "pager/target.h"
 #include "proto/enc_c2s_0002_input.h"
 #include "proto/msg.h"
 #include "shell/chaticons.h"
+#include "shell/filesaver.h"
 #include "shell/ttmetrics.h"
 #include <QBuffer>
+#include <QFile>
+#include <QFileInfo>
 #include <QUrlQuery>
 #include "shell/recipefiler.h"
 #include "skin/skinfeed.h"
@@ -144,6 +148,7 @@ void SessionWorker::run() {
         if (!sameConnection) s = std::make_unique<net::Session>(cfg_, log);
         const auto started = std::chrono::steady_clock::now();
         net::SessionEnding e = runSession(*s, first, sameConnection);
+        emit promptsEnded();
         if (live_)
             for (const auto& name : live_->clearRuntimeBrowsers()) {
                 openPopups_.erase(name);
@@ -248,6 +253,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     shell::AtomTraceOutput atomTraceOutput;
     uint64_t diagnosticMapPublication = 0;
     int diagnosticPublishedSprites = -1;  // no mailbox publication observed yet
+    entityMap.setBackgroundDecoding(true);
     entityMap.setDiagnostics(atomTrace ? &*atomTrace : nullptr);
     shell::TurfMap::Frame lastMapFrame;
     shell::MapSprites lastSprites;
@@ -282,6 +288,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         quint32 promptId = 0;
     };
     std::deque<Resolving> resolving;
+    net::Uploads uploads([&](uint16_t type, const Bytes& body) { return s.sendInput(type, body); });
     model::Session m;
     // Atom-table resync poll (C2S::ResyncMob / ResyncObj, model/resync.h): after every ingested frame, and from the
     // pump hook.
@@ -367,11 +374,28 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     // BrowseRsc for an undownloaded kind-0 file with a ResourceDeclare for that ordinal, ahead of anything else queued.
     // Collected per frame and handed over in one prioritize() call.
     std::vector<uint32_t> rscWanted;
+    shell::BrowseRecipeFiler browseRecipes;
+    // Files a resource for the pages, under the name they have for it when its own is one that is never held.
+    auto fileForPages = [&](uint32_t id, std::string name, ByteSpan data) {
+        if (!rsc_) return;
+        if (shell::BrowseRscStore::blind(name))
+            if (std::string page = rsc_->wantedAs(id); !page.empty()) name = std::move(page);
+        if (!browseRecipes.onResource(id, name, data))
+            rsc_->put(id, name, std::string(reinterpret_cast<const char*>(data.data()), data.size()));
+    };
+    // The same for one that came before a page named it: it is not sent again.
+    auto fileAgain = [&](uint32_t id) {
+        const auto had = s.resources().storedThisRun().find(id);
+        if (!rsc_ || had == s.resources().storedThisRun().end() || !shell::BrowseRscStore::blind(had->second)) return;
+        Bytes data;
+        if (!rsc_->wantedAs(id).empty() && s.resources().readStored(id, data)) fileForPages(id, had->second, data);
+    };
     auto declareRsc = [&](const model::RscRecord& r) {
         const auto& list = m.world().resources;
         if (r.ordinal >= list.size()) return false;
         uint32_t id = list[r.ordinal].first;
         if (rsc_) rsc_->declare(r.name, id);  // BrowseRsc's u32 is an ORDINAL into the ResourceList, not an id
+        fileAgain(id);
         rscWanted.push_back(id);
         return true;
     };
@@ -529,6 +553,8 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                     std::fprintf(stderr, "[link] scheme not opened: %s\n", lf.url.substr(0, 200).c_str());
                 }
             }
+        } else if (type == S2C::Upload || type == S2C::UploadDone) {
+            uploads.onFrame(type, body);
         } else if (type == S2C::BrowseRsc) {
             for (auto& r : model::parseBrowseRscFrame(body))
                 if (!declareRsc(r)) rscUnresolved.push_back(r);
@@ -554,11 +580,23 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         },
         [&](uint32_t id) { return s.resources().store().nameOf(id); },
     });
-    shell::BrowseRecipeFiler browseRecipes;
     if (rec_) {
         rec_->newSession();
         s.setSendTap([this](uint16_t type, ByteSpan body) { rec_->c2s(type, body); });
     }
+    s.resources().setPlayerFiles(
+        [&](net::PlayerFile f) {
+            const QString name = QString::fromStdString(f.name);
+            log(f.action + "(): \"" + shell::safeFileName(name).toStdString() + "\", " + std::to_string(f.data.size()) +
+                " bytes");
+            emit saveFile(name, QByteArray(reinterpret_cast<const char*>(f.data.data()), qsizetype(f.data.size())),
+                          QString::fromStdString(f.action));
+        },
+        [&](const std::string& name, const std::string& action, net::FileLoss why) {
+            const QString n = QString::fromStdString(name);
+            log(action + "(): \"" + shell::safeFileName(n).toStdString() + "\" was not kept: " + net::lossText(why));
+            emit fileLost(n, net::lossText(why));
+        });
     s.setResourceObserver([&](uint32_t id, const std::string& name, ByteSpan data) {
         ++mapInputs;
         if (rec_) rec_->resource(id, name, data);
@@ -572,8 +610,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
              !std::memcmp(data.data(), "true", 4) || !std::memcmp(data.data(), "ttcf", 4)) &&
             shell::addResourceFont(QByteArray(reinterpret_cast<const char*>(data.data()), qsizetype(data.size()))))
             std::fprintf(stderr, "[maptext] font from resource %08x %s\n", id, name.c_str());
-        if (rsc_ && !browseRecipes.onResource(id, name, data))
-            rsc_->put(id, name, std::string(reinterpret_cast<const char*>(data.data()), data.size()));
+        fileForPages(id, name, data);
         // browse(file(...)) arrives as a resource plus a directive in the offer's params (not as a Browse): open it as
         // a browse window, or file it under the alias a page will ask for.
         std::string opts;
@@ -590,6 +627,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                                 QString::fromStdString(html), live->propertyRevision());
             } else if (std::string alias = model::browseFileAlias(opts); !alias.empty() && rsc_) {
                 rsc_->alias(alias, id);
+                fileAgain(id);
                 log("browse_file \"" + name + "\" filed as " + alias);
             }
         } else if (std::string ctl; model::outputFileControl(s.resources().offerParams(id), ctl)) {
@@ -621,7 +659,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     });
     net::SessionEnding out;
     out.afterReboot = afterReboot;
-    std::string err = afterReboot ? s.relogin() : s.connectAndLogin();
+    std::string err = afterReboot ? s.relogin([this] { return stop_ || reconnect_; }) : s.connectAndLogin();
     if (first) emit loggedIn(QString::fromStdString(err));
     out.connected = s.stats().connected;
     if (!err.empty()) {
@@ -630,6 +668,13 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         return out;
     }
     out.loggedIn = true;
+    {
+        // An answer to a dialog of the last session: ids start over, so it would go to another question.
+        std::lock_guard<std::mutex> g(inMu_);
+        std::erase_if(inbox_, [](const Job& j) {
+            return std::holds_alternative<PromptJob>(j) || std::holds_alternative<ArgJob>(j);
+        });
+    }
 
     uint64_t skinLoadsSeen = 0;
     uint64_t mapTextSkinGeneration = UINT64_MAX;
@@ -792,6 +837,17 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
     };
     // Runs a typed or macro command line. A missing argument opens a dialog, as stock DreamSeeker does, rather than
     // printing usage. `line` names the command in the log.
+    // Gives the world the file at `path`, then its place in the ResourceList to `done`.
+    auto upload = [&](const std::string& path, const std::string& name, net::Uploads::Done done) {
+        QFile f(QString::fromStdString(path));
+        if (!f.open(QIODevice::ReadOnly)) {
+            emit localOutput("Could not read " + QString::fromStdString(name) + ": " + f.errorString());
+            return done(net::kNoFile);
+        }
+        const QByteArray data = f.readAll();
+        std::fprintf(stderr, "[input] file \"%s\", %lld bytes\n", name.c_str(), static_cast<long long>(data.size()));
+        uploads.add(name, Bytes(data.begin(), data.end()), m.world().resources, std::move(done));
+    };
     auto runResult = [&](const std::string& line, const net::CommandResult& r) {
         if (r.srcChoice) {
             // Several atoms carry the verb: ask which one, listing their names as stock DreamSeeker does.
@@ -837,6 +893,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
             pr.message = QString::fromStdString(ap.message);
             pr.typeMask = ap.kind == net::ArgPrompt::Message ? model::kInputMessage
                           : ap.kind == net::ArgPrompt::Num   ? model::kInputNum
+                          : ap.kind == net::ArgPrompt::File  ? ap.types
                                                              : model::kInputText;
             pr.inList = ap.kind == net::ArgPrompt::List;
             pr.allowNull = ap.allowNull;
@@ -939,12 +996,30 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                               net::InputModel::completeNull(miss, m.world().haveSelf, argAtoms));
                     continue;
                 }
+                if (net::argPrompt(miss).kind == net::ArgPrompt::File) {
+                    const std::string name = QFileInfo(QString::fromStdString(aj->text)).fileName().toStdString();
+                    upload(aj->text, name, [&, miss, name](uint32_t ordinal) {
+                        runResult(miss.line + " <- " + name,
+                                  net::InputModel::completeFile(miss, ordinal, name, argAtoms));
+                    });
+                    continue;
+                }
                 // The value is the argument, verbatim: it is never re-parsed as a typed line, whose quote rules would
                 // eat a leading ' or ". A pick from an ExpansionReply listbox goes back as net::listPickText.
                 std::string value = serverList ? net::listPickText(aj->text) : aj->text;
                 runResult(miss.line + " <- \"" + aj->text + "\"",
                           net::InputModel::completeArg(miss, value, m.world().haveSelf, argAtoms));
             } else if (auto* pj = std::get_if<PromptJob>(&j)) {
+                if (const model::Prompt* p = prompts.find(pj->id, false);
+                    !pj->alert && !pj->cancel && p && p->wantsFile()) {
+                    const std::string name = QFileInfo(QString::fromStdString(pj->text)).fileName().toStdString();
+                    upload(pj->text, name, [&, id = pj->id](uint32_t ordinal) {
+                        const model::PromptReply rep = prompts.answerFile(id, ordinal);
+                        const bool ok = rep.type && s.sendInput(rep.type, rep.body);
+                        std::fprintf(stderr, "[input] prompt %u file %u: %s\n", id, ordinal, ok ? "sent" : "NOT SENT");
+                    });
+                    continue;
+                }
                 // Exactly one reply per request. A cancel is sent only where stock DreamSeeker offers one.
                 model::PromptReply rep = pj->cancel  ? prompts.cancel(pj->id)
                                          : pj->alert ? prompts.answerAlert(pj->id, pj->text)
@@ -1591,6 +1666,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
         }
     }
     flushChat();  // a closing SessionEnd's line arrives with the close
+    s.resources().cutOff();
     const net::SessionStats& st = s.stats();
     out.accepted = st.sawSelfRef;
     out.reboot = st.rebootRequested;

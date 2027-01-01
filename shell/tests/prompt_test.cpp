@@ -7,7 +7,9 @@
 #include <QColor>
 #include <QComboBox>
 #include <QLabel>
+#include <QFileDialog>
 #include <QLineEdit>
+#include <QTemporaryDir>
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -292,6 +294,27 @@ private slots:
         QCOMPARE(acc.count(), 0);
         QCOMPARE(can.count(), 0);
     }
+    void clearClosesEverythingWithNoOutcome() {
+        QWidget anchor;
+        PromptHost h(&anchor);
+        QSignalSpy acc(&h, &PromptHost::accepted), can(&h, &PromptHost::cancelled), arg(&h, &PromptHost::argCancelled);
+        h.clear();
+        PromptRequest v = inputReq(5, 0x4, "");
+        v.verbArg = true;
+        for (const PromptRequest& r : {alertReq(0, {"OK"}), v}) {
+            h.present(r);
+            h.present(inputReq(1, 0x84, ""));
+            QPointer<QDialog> d = h.current();
+            h.clear();
+            QVERIFY(!h.busy());
+            QCOMPARE(h.queued(), 0);
+            QTRY_VERIFY(d.isNull());
+        }
+        h.present(alertReq(0, {"Next"}));  // the next session's, with the same id
+        h.current()->findChild<QPushButton*>("promptButton:Next")->click();
+        QCOMPARE(acc.count(), 1);
+        QCOMPARE(can.count() + arg.count(), 0);
+    }
     // ---------------------------------------------------------------- input forms
     void textSeedsDefaultAndOkReturnsEdit() {
         QWidget anchor;
@@ -344,6 +367,49 @@ private slots:
         f->setText(" #00ff00 ");
         h.current()->findChild<QPushButton*>("promptOk")->click();
         QCOMPARE(acc.at(0).at(2).toString(), QString("#00ff00"));  // verbatim text on the wire, trimmed
+    }
+    void fileFieldAnswersWithAPath() {
+        QTemporaryDir dir;
+        QFile file(dir.filePath("note.txt"));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("hello") == 5);
+        file.close();
+        PromptHost h(nullptr);
+        QSignalSpy ok(&h, &PromptHost::accepted), gone(&h, &PromptHost::cancelled);
+        PromptRequest r;
+        r.alert = false, r.id = 9, r.title = "A file", r.message = "Which file?", r.typeMask = 0x10;
+        h.present(r);
+        auto files = [&] { return h.current() ? h.current()->findChild<QFileDialog*>("promptFiles") : nullptr; };
+        QTRY_VERIFY(files() && files()->isVisible());  // it opens by itself
+        auto* own = files()->findChild<QLineEdit*>("fileNameEdit");
+        QVERIFY2(own && own->isVisible(), "a native dialog is in use");
+        files()->reject();
+        QTRY_VERIFY(!files());
+        QVERIFY(h.busy() && gone.isEmpty());  // the world still waits for an answer
+        auto* field = h.current()->findChild<QLineEdit*>("promptField");
+        field->setText(dir.path());
+        h.current()->findChild<QPushButton*>("promptOk")->click();
+        QVERIFY(ok.isEmpty());
+        field->setText(dir.filePath("note.txt"));
+        h.current()->findChild<QPushButton*>("promptOk")->click();
+        QCOMPARE(ok.size(), 1);
+        QCOMPARE(ok[0][2].toString(), dir.filePath("note.txt"));
+
+        r.id = 10, r.typeMask = 0x280;  // null|icon: closing the file window is the answer
+        h.present(r);
+        QTRY_VERIFY(files() && files()->isVisible());
+        QVERIFY(files()->nameFilters().first().contains("*.dmi"));
+        files()->reject();
+        QTRY_COMPARE(gone.size(), 1);
+        r.id = 11;
+        h.present(r);
+        QTRY_VERIFY(files() && files()->isVisible());
+        emit files() -> fileSelected(dir.filePath("note.txt"));
+        QCOMPARE(ok.size(), 2);
+        r.id = 12;  // withdrawn while the file window is open
+        h.present(r);
+        QTRY_VERIFY(files() && files()->isVisible());
+        h.withdraw(12, false);
+        QTRY_VERIFY(!h.busy());
     }
     void inListShowsChoicesAndLetsYouType() {
         QWidget anchor;

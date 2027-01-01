@@ -21,12 +21,30 @@
 #include <QWebEngineUrlScheme>
 #include <QWebEngineUrlSchemeHandler>
 #include <cstdio>
+#include "shell/filesaver.h"
 #include "shell/localorigin.h"
+#include "shell/pagecall.h"
 #include "shell/paste.h"
 
 namespace fugue::shell {
 
+// Chromium heeds only the last switch of a name, so a list that is there already is made longer.
+static void withoutNativePickers() {
+    const char* variable = "QTWEBENGINE_CHROMIUM_FLAGS";
+    const QByteArray name = "--disable-blink-features=", feature = "FileSystemAccessLocal";
+    QByteArrayList flags = qgetenv(variable).split(' ');
+    bool listed = false;
+    for (QByteArray& f : flags) {
+        if (!f.startsWith(name)) continue;
+        listed = true;
+        if (!f.mid(name.size()).split(',').contains(feature)) f += ',' + feature;
+    }
+    if (!listed) flags << name + feature;
+    qputenv(variable, flags.join(' ').trimmed());
+}
+
 void registerSchemes() {
+    withoutNativePickers();
     QWebEngineUrlScheme b("byond");
     b.setSyntax(QWebEngineUrlScheme::Syntax::Path);
     b.setFlags(QWebEngineUrlScheme::LocalAccessAllowed);
@@ -122,7 +140,7 @@ bool BrowserPage::acceptNavigationRequest(const QUrl& url, NavigationType type, 
         // A fragment-only change is the same document.
         if (type == NavigationTypeReload ||
             url.adjusted(QUrl::RemoveFragment) != this->url().adjusted(QUrl::RemoveFragment))
-            emit documentChanging();
+            emit documentChanging(url);
         return true;
     }
     if (sc == "http" || sc == "https" || sc == "mailto" || sc == "ftp") {
@@ -145,16 +163,66 @@ void BrowserPage::javaScriptConsoleMessage(JavaScriptConsoleMessageLevel, const 
     std::fprintf(stderr, "[page] %s (%s:%d)\n", msg.toUtf8().constData(), src.toUtf8().constData(), line);
 }
 
+QStringList BrowserPage::chooseFiles(FileSelectionMode mode, const QStringList& oldFiles,
+                                     const QStringList& mimeTypes) {
+    if ((mode != FileSelectOpen && mode != FileSelectOpenMultiple) || !pane() || !pane()->choose) return {};
+    const auto choose = pane()->choose;  // the pane may go meanwhile
+    return choose(mode == FileSelectOpenMultiple, mimeTypes);
+}
+
+BrowserPane* BrowserPage::pane() const { return qobject_cast<BrowserPane*>(parent()); }
+
+void BrowserPage::javaScriptAlert(const QUrl&, const QString& message) {
+    askForPage(pane(), PageQuestion::Alert, message);
+}
+
+bool BrowserPage::javaScriptConfirm(const QUrl&, const QString& message) {
+    // The browser asks this way too, for a page with a beforeunload handler. The world needs no leave to replace a page.
+    if (pane() && pane()->leaving() &&
+        message ==
+            QCoreApplication::translate(
+                "QWebEnginePage", "Are you sure you want to leave this page? Changes that you made may not be saved."))
+        return true;
+    return askForPage(pane(), PageQuestion::Confirm, message).has_value();
+}
+
+bool BrowserPage::javaScriptPrompt(const QUrl&, const QString& message, const QString& value, QString* result) {
+    const auto answer = askForPage(pane(), PageQuestion::Prompt, message, value);
+    if (answer) *result = *answer;
+    return answer.has_value();
+}
+
 BrowserPane::BrowserPane(QWidget* parent, QWebEngineProfile* profile) : QWebEngineView(parent) {
     if (!profile) profile = QWebEngineProfile::defaultProfile();
     ensureByondHandler(profile);
+    newPage(profile);
+    ensureFindKeys();
+}
+
+void BrowserPane::newPage(QWebEngineProfile* profile) {
     page_ = new BrowserPage(profile, this);
+    page_->setOrigin(origin_);
     setPage(page_);
     connect(page_, &BrowserPage::byondLink, this, &BrowserPane::byondLink);
     connect(page_, &BrowserPage::topicQuery, this, &BrowserPane::topicQuery);
-    connect(page_, &BrowserPage::documentChanging, this, [this] { ready_ = false; });
+    connect(page_, &QWebEnginePage::newWindowRequested, this, &BrowserPane::opensWindow);
+    connect(page_, &BrowserPage::documentChanging, this, [this](const QUrl& url) {
+        if (ready_ || !leftFor_.isEmpty()) leftFor_ = url;
+        ready_ = false;
+    });
+    connect(page_, &QWebEnginePage::loadStarted, this, [this] { leaving_ = false; });
     connect(page_, &QWebEnginePage::findTextFinished, this, &BrowserPane::findResult);
-    ensureFindKeys();
+}
+
+void BrowserPane::dropPage() {
+    page_->disconnect(this);
+    page_->setOrigin(nullptr);
+    page_->setParent(nullptr);
+    if (!page_->calls_) page_->deleteLater();  // otherwise the last PageCall deletes it
+}
+
+BrowserPane::~BrowserPane() {
+    if (page_->calls_) dropPage();
 }
 
 // Find bar (Ctrl+F; see browserpane.h): a floating box at the pane's top-right, built on first use.
@@ -344,6 +412,101 @@ static QString bridgeScript(const QString& bridgeUrl, const QString& host, quint
       }).join('&'), false);
     }
   };
+  // showSaveFilePicker without the browser's file window: what the page writes is collected, and close() gives it to the
+  // player as a download. So the "Save As" window comes after the page has written, and a page is not told that the
+  // player cancelled it; nor does it keep a handle to write to the player's file with later.
+  function isBytes(data) {
+    return typeof data === 'string' || ArrayBuffer.isView(data) ||
+           /^\[object (Blob|File|ArrayBuffer)\]$/.test(Object.prototype.toString.call(data));
+  }
+  function whole(n) {
+    if (typeof n !== 'number' || !(n >= 0) || Math.floor(n) !== n) throw new TypeError('Not a place in a file');
+    return n;
+  }
+  function saveStream(name) {
+    var parts = [], size = 0, cursor = 0;
+    function room(n) {
+      if (n <= %5) return;
+      post('byond://__fileTooLarge?name=' + encodeURIComponent(name));
+      throw new DOMException('The file is too large', 'QuotaExceededError');
+    }
+    function resize(n) {
+      room(n);
+      if (n !== size) parts = n < size ? [new Blob(parts).slice(0, n)] : parts.concat(new Uint8Array(n - size));
+      size = n;
+    }
+    var stream = new WritableStream({
+      write: function (chunk) {
+        var type = 'write', data = chunk, at = cursor;
+        if (chunk && !isBytes(chunk)) {
+          type = chunk.type; data = chunk.data;
+          if (type === 'seek' || (type === 'write' && chunk.position != null)) at = whole(chunk.position);
+        }
+        if (type === 'seek') { cursor = at; return; }
+        if (type === 'truncate') { resize(whole(chunk.size)); cursor = Math.min(cursor, size); return; }
+        if (type !== 'write' || !isBytes(data)) throw new TypeError('Not something to write');
+        data = new Blob([data]);
+        room(at + data.size);
+        if (at > size) resize(at);
+        if (at === size) parts.push(data);
+        else {
+          var old = new Blob(parts);
+          parts = [old.slice(0, at), data, old.slice(at + data.size)];
+        }
+        cursor = at + data.size;
+        size = Math.max(size, cursor);
+      },
+      close: function () {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob(parts, { type: 'application/octet-stream' }));
+        a.download = name;
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 0);
+      }
+    });
+    stream.write = function (chunk) {
+      try {
+        var w = stream.getWriter(), done = w.write(chunk);
+        w.releaseLock();
+        return done;
+      } catch (e) { return Promise.reject(e); }
+    };
+    stream.seek = function (position) { return stream.write({ type: 'seek', position: position }); };
+    stream.truncate = function (size) { return stream.write({ type: 'truncate', size: size }); };
+    return stream;
+  }
+  window.showSaveFilePicker = function (options) {
+    if (window.origin === 'null' || !navigator.userActivation.isActive)
+      return Promise.reject(new DOMException('Must be handling a user gesture to show a file picker.', 'SecurityError'));
+    var name = String(options && options.suggestedName || 'Untitled');
+    return Promise.resolve({
+      kind: 'file', name: name, createWritable: function () { return Promise.resolve(saveStream(name)); }
+    });
+  };
+  // showOpenFilePicker, by way of an <input type=file>. Its files can only be read.
+  var asking;  // keeps the element while its window is up
+  window.showOpenFilePicker = function (options) {
+    if (window.origin === 'null' || !navigator.userActivation.isActive)
+      return Promise.reject(new DOMException('Must be handling a user gesture to show a file picker.', 'SecurityError'));
+    return new Promise(function (resolve, reject) {
+      var input = asking = document.createElement('input');
+      input.type = 'file';
+      input.multiple = !!(options && options.multiple);
+      input.accept = (options && options.types || []).map(function (t) {
+        return Object.keys(t.accept || {}).map(function (type) { return [type].concat(t.accept[type]); });
+      }).join();
+      input.oncancel = function () { reject(new DOMException('The user aborted a request.', 'AbortError')); };
+      input.onchange = function () {
+        resolve(Array.from(input.files, function (file) {
+          return {
+            kind: 'file', name: file.name, getFile: function () { return Promise.resolve(file); },
+            createWritable: function () { return Promise.reject(new DOMException('Only to read', 'NotAllowedError')); }
+          };
+        }));
+      };
+      input.click();
+    });
+  };
   // Synchronous, shared by trusted pages at this private world origin. This is
   // session caching, not hubStorage's asynchronous, persisted account store.
   window.domainStorage = window.localStorage;
@@ -356,7 +519,8 @@ static QString bridgeScript(const QString& bridgeUrl, const QString& host, quint
   function ready() { post('byond://__ready'); }
   document.addEventListener('DOMContentLoaded', function () { if (window.jQuery) window.jQuery(ready); else ready(); });
 })();)JS")
-        .arg(host, bridgeUrl, QString::number(document), bridgeUrl.section("/__bridge", 0, 0) + '/');
+        .arg(host, bridgeUrl, QString::number(document), bridgeUrl.section("/__bridge", 0, 0) + '/',
+             QString::number(kMaxPageFile));
 }
 
 void BrowserPane::attachOrigin(LocalOrigin* o, int paneId) {
@@ -377,8 +541,30 @@ void BrowserPane::installBridge() {
     page_->scripts().insert(s);
 }
 
+void BrowserPane::leave() {
+    leaving_ = true;
+    emit pageReplaced();
+    // The browser opens the next document only when the scripts of the last have ended, and one that asks in a loop never
+    // does. So a page that has asked the player anything makes room.
+    if (!page_->asked_) return;
+    const QColor background = page_->backgroundColor();
+    const bool focused = focusProxy() && focusProxy()->hasFocus();
+    dropPage();
+    newPage(page_->profile());
+    page_->setBackgroundColor(background);
+    if (focused) setFocus(Qt::OtherFocusReason);
+    if (findOpen()) findBar_->raise();
+}
+
+void BrowserPane::clearPage() {
+    leave();
+    setUrl(QUrl("about:blank"));
+}
+
 void BrowserPane::openFile(const QString& file) {
+    leave();
     ready_ = false;
+    leftFor_.clear();
     // Calls queued for a previous document must not execute in its replacement.
     if (document_) {
         pending_.clear();
@@ -424,7 +610,15 @@ void BrowserPane::flush() {
     }
 }
 
+void BrowserPane::becameDownload(const QUrl& url) {
+    if (leftFor_.isEmpty() || url.adjusted(QUrl::RemoveFragment) != leftFor_.adjusted(QUrl::RemoveFragment)) return;
+    leftFor_.clear();
+    ready_ = true;
+    flush();
+}
+
 void BrowserPane::markReady() {
+    leftFor_.clear();
     if (ready_) return;
     ready_ = true;
     flush();

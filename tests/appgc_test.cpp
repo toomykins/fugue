@@ -64,6 +64,7 @@ void turnThenCollect(model::Session& s, model::AppearanceGc& gc, uint64_t turnTi
     runTo(s, gc, turnTick);
     define(w, kNorth);
     w.atoms[kMob].appid = kNorth;
+    w.touched(kMob);
     runTo(s, gc, turnTick + 1);
     w.resync.appearances += 501;
     gc.step(s);

@@ -1,7 +1,15 @@
 #pragma once
 #include <QBuffer>
+#include <QDeadlineTimer>
 #include <QImage>
 namespace iconfixture {
+// EntityMap::prepare. A generated icon gets a little time in each preparation, so on a busy machine it needs several.
+template <class Scene, class... Rest>
+auto settled(Scene& scene, const Rest&... rest) {
+    auto sprites = scene.prepare(rest...);
+    for (const QDeadlineTimer end(10000); scene.incomplete() && !end.hasExpired();) sprites = scene.prepare(rest...);
+    return sprites;
+}
 inline QByteArray png(QImage image) {
     QByteArray out;
     QBuffer buffer(&out);

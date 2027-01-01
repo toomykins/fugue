@@ -215,16 +215,18 @@ std::string Session::connectAndLogin() {
     st_.c2s[C2S::Handshake]++;
 
     HandshakeReply hr;
-    if (std::string e = readHandshakeReply(hs, hr); !e.empty()) return e;
+    Frame reply;
+    if (!readFrameBlocking(reply, 15000)) return noHandshakeReply();
+    if (std::string e = takeHandshakeReply(hs, reply, hr); !e.empty()) return e;
     seq_ = seq0;
     return login(hr);
 }
 
-std::string Session::readHandshakeReply(const Handshake& hs, HandshakeReply& hr) {
-    Frame reply;
-    if (!readFrameBlocking(reply, 15000))
-        return "no handshake reply (" + (reader_.error().empty() ? std::string("timeout/closed") : reader_.error()) +
-               ")";
+std::string Session::noHandshakeReply() const {
+    return "no handshake reply (" + (reader_.error().empty() ? std::string("timeout/closed") : reader_.error()) + ")";
+}
+
+std::string Session::takeHandshakeReply(const Handshake& hs, const Frame& reply, HandshakeReply& hr) {
     wire("s2c", reply.type, reply.payload);
     uint32_t base = sessionKey(hs);
     Bytes plain;
@@ -239,8 +241,10 @@ std::string Session::readHandshakeReply(const Handshake& hs, HandshakeReply& hr)
 }
 
 // After a Reboot the client handshakes again on the same connection: a sequenced Handshake under the current key whose
-// body has no seq0 field (the c2s sequence carries on), then the reply and login as on a new connection.
-std::string Session::relogin() {
+// body has no seq0 field (the c2s sequence carries on), then the reply and login as on a new connection. The old world
+// may still send frames before the reply, such as the PromptWithdraw of an open alert(); its session is over, so they
+// are dropped.
+std::string Session::relogin(const std::function<bool()>& stop) {
     if (fd_ < 0) return "not connected";
     Handshake hs;
     hs.proto = 516;
@@ -256,7 +260,24 @@ std::string Session::relogin() {
     putLe16(body, hs.tail);
     if (!sendFrame(C2S::Handshake, body)) return "send handshake failed";
     HandshakeReply hr;
-    if (std::string e = readHandshakeReply(hs, hr); !e.empty()) return e;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kReloginWaitMs);
+    for (;;) {
+        Frame f;
+        if (!readFrameBlocking(f, 200)) {
+            if (st_.serverClosed || !reader_.error().empty() || std::chrono::steady_clock::now() >= deadline)
+                return noHandshakeReply();
+            if (stop && stop()) return "stopped waiting for the world to restart";
+            continue;
+        }
+        if (f.type == S2C::Handshake) {
+            if (std::string e = takeHandshakeReply(hs, f, hr); !e.empty()) return e;
+            break;
+        }
+        Bytes plain;
+        if (!f.payload.empty() && !decryptBody(f.payload, key_, plain)) continue;
+        wire("s2c", f.type, plain);
+        if (f.type == S2C::SessionEnd) return "the server ended the session instead of restarting";
+    }
     st_ = SessionStats{};
     st_.connected = true;
     resetResources();  // the next owner is told about every file again
@@ -312,6 +333,7 @@ std::string Session::login(const HandshakeReply& hr) {
         uint8_t window[4];
         for (int i = 0; i < 4; i++) window[i] = uint8_t(k >> (8 * i));
         Bytes cred = mintGuestCredential(dg, window);
+        if (cfg_.guestLogin) cred = cfg_.guestLogin(hr.nonce, cred);
         logf("machine identity: computer_id=" + std::to_string(st_.computerId) + " (per-install sid, state dir " +
              cfg_.stateDir + ")");
         if (!sendFrame(C2S::Login, cred)) return "send login failed";

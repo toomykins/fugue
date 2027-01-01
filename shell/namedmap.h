@@ -51,7 +51,7 @@ private:
                 cached.screenLoc = ap->second.fields.screenLoc;
                 cached.location.reset();
                 const auto target = ScreenLoc::target(QString::fromStdString(*cached.screenLoc));
-                if (target && target->map == name_) cached.location = ScreenLoc::parse(target->location);
+                if (target && target->on(name_)) cached.location = ScreenLoc::parse(target->location);
             }
             if (!cached.location) continue;
             const auto& loc = *cached.location;

@@ -1,5 +1,8 @@
 #include "shell/iconcache.h"
+#include <QThreadPool>
 #include <algorithm>
+#include <condition_variable>
+#include <mutex>
 #include <cstdio>
 
 namespace fugue::shell {
@@ -165,11 +168,49 @@ void IconCache::begin(const Resources& resources, const Read& read, uint64_t dec
     readRemaining_ = 128 * 1024 * 1024;
     // Recipe time only: resource decoding keeps its independent allocation/work
     // protections. One atomic operation may overrun this cooperative 2ms slice.
-    deadline_ = Clock::time_point{};
+    deadline_ = decodeDeadline_ = Clock::time_point{};
     if (pending_.evaluation) {
         deadline_ = Clock::now() + std::chrono::milliseconds(2);
         advance();
     }
+}
+struct IconCache::Decoding {
+    std::mutex mutex;
+    std::condition_variable finished;
+    bool done = false, limited = false;
+    DmiIcon icon;
+};
+bool IconCache::decode(Entry& e, const QByteArray& bytes, bool& limited) {
+    if (!background_) {
+        e.icon = DmiIcon::decode(bytes, decodeRemaining_, &limited);
+        return true;
+    }
+    if (!e.decoding) {
+        static QThreadPool pool;
+        static const bool sized = [] {
+            pool.setMaxThreadCount(2);
+            return true;
+        }();
+        (void)sized;
+        e.decoding = std::make_shared<Decoding>();
+        pool.start([job = e.decoding, bytes, most = decodeRemaining_] {
+            bool over = false;
+            DmiIcon icon = DmiIcon::decode(bytes, most, &over);
+            std::lock_guard<std::mutex> lock(job->mutex);
+            job->icon = std::move(icon);
+            job->limited = over;
+            job->done = true;
+            job->finished.notify_one();
+        });
+    }
+    if (decodeDeadline_ == Clock::time_point{}) decodeDeadline_ = Clock::now() + kDecodeWait;
+    const auto job = e.decoding;
+    std::unique_lock<std::mutex> lock(job->mutex);
+    if (!job->finished.wait_until(lock, decodeDeadline_, [&] { return job->done; })) return false;
+    e.icon = std::move(job->icon);
+    limited = job->limited;
+    e.decoding.reset();
+    return true;
 }
 IconCache::Result IconCache::lookup(uint32_t ordinal) { return resolve(ordinal, 0); }
 IconCache::Result IconCache::resolve(uint32_t ordinal, unsigned depth) {
@@ -195,15 +236,17 @@ IconCache::Result IconCache::resolveOnce(uint32_t ordinal, unsigned depth) {
     if (!e.loaded) {
         accountingDirty = true;
         QByteArray bytes;
-        if (reads_ >= 256) {
-            e.status = Status::WorkLimit;
-            return observed();
-        }
-        ++reads_;
-        readStatus_ = Status::Missing;
-        if (!read_ || !read_(id, bytes)) {
-            e.status = readStatus_;
-            return observed();
+        if (!e.decoding) {
+            if (reads_ >= 256) {
+                e.status = Status::WorkLimit;
+                return observed();
+            }
+            ++reads_;
+            readStatus_ = Status::Missing;
+            if (!read_ || !read_(id, bytes)) {
+                e.status = readStatus_;
+                return observed();
+            }
         }
         if (uint64_t(bytes.size()) > readRemaining_) {
             e.status = Status::WorkLimit;
@@ -230,7 +273,11 @@ IconCache::Result IconCache::resolveOnce(uint32_t ordinal, unsigned depth) {
                 return observed();
             }
             bool limited = false;
-            e.icon = DmiIcon::decode(bytes, decodeRemaining_, &limited);
+            if (!decode(e, bytes, limited)) {
+                e.loaded = false;
+                e.status = Status::Deferred;
+                return observed();
+            }
             if (limited) {
                 decodeRemaining_ = 0;
                 e.loaded = false;
@@ -243,7 +290,9 @@ IconCache::Result IconCache::resolveOnce(uint32_t ordinal, unsigned depth) {
             if (e.icon.sheet.isNull())
                 decodeRemaining_ = 0;
             else
-                decodeRemaining_ -= uint64_t(e.icon.sheet.width()) * e.icon.sheet.height();
+                // Decoding begun in an earlier preparation was held to that one's allowance, which may exceed the rest here.
+                decodeRemaining_ -=
+                    std::min(decodeRemaining_, uint64_t(e.icon.sheet.width()) * uint64_t(e.icon.sheet.height()));
             e.status = e.icon.sheet.isNull() ? Status::MalformedSource : Status::Ready;
             if (e.icon.sheet.isNull()) reportRefused(id, statusName(e.status), &bytes);
         }

@@ -43,7 +43,7 @@ struct Fixture {
     AtomTrace trace = *AtomTrace::parse("obj:42", "0");
     Fixture() { scene.setDiagnostics(&trace); }
     MapSprites prepare(const IconCache::Read& read = reader(), int64_t ns = 0) {
-        return scene.prepare(w, terrain.prepare(w, {}, ns, false), read, ns);
+        return iconfixture::settled(scene, w, terrain.prepare(w, {}, ns, false), read, ns);
     }
 };
 }  // namespace
@@ -85,7 +85,7 @@ private slots:
         QCOMPARE(f.trace.map.placement, TraceReason::Prepared);
         QVERIFY(f.trace.map.detailsObserved);
         EntityMap disabled;
-        const auto untraced = disabled.prepare(f.w, f.terrain.prepare(f.w, {}, 0, false), reader());
+        const auto untraced = iconfixture::settled(disabled, f.w, f.terrain.prepare(f.w, {}, 0, false), reader());
         QCOMPARE(untraced.size(), first.size());
         for (qsizetype i = 0; i < first.size(); ++i) {
             QCOMPARE(untraced[i].image, first[i].image);
@@ -338,7 +338,7 @@ private slots:
         Fixture traced;
         EntityMap disabled;
         traced.prepare(on);
-        disabled.prepare(traced.w, traced.terrain.prepare(traced.w, {}, 0, false), off);
+        iconfixture::settled(disabled, traced.w, traced.terrain.prepare(traced.w, {}, 0, false), off);
         QCOMPARE(readsOn, readsOff);
     }
     void outputLimitsAndPixels() {

@@ -110,8 +110,10 @@ private slots:
         images.begin(w, read, 1'000'000'000);
         QVERIFY(buildStatView(w, images).rows[0].thumbnail.isNull());
         ready = true;
-        images.begin(w, read, 1'200'000'000);
-        const auto first = buildStatView(w, images);
+        // A generated icon gets a little time in each preparation, so on a busy machine it needs several of them.
+        StatView first;
+        QTRY_VERIFY((images.begin(w, read, 1'200'000'000), first = buildStatView(w, images),
+                     !first.rows[0].thumbnail.isNull()));
         QCOMPARE(first.rows[0].thumbnail.pixelColor(16, 16),
                  QColor(210, 90, 20));  // retained frame/direction, ingest start
         const auto key = first.rows[0].thumbnail.cacheKey();

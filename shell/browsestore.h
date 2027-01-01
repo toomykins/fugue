@@ -30,6 +30,10 @@ public:
     // `##action=browse_file;options=file=ALIAS`: file the bytes of `id` under ALIAS.
     void alias(const std::string& aliasName, uint32_t id);
 
+    // The name a page has for `id` while the store lacks its bytes, or "". The same file may have come before under a
+    // name that is never held: browse_rsc('a.dmi', "a.png") of an icon the map already shows.
+    std::string wantedAs(uint32_t id) const;
+
     bool get(const std::string& name, std::string& bytes) const;
     // Whether a request for `name` is worth holding open. Announced: the world named it and the bytes are not here.
     // Unnamed: the name is unknown but an unnamed record is outstanding, so it may turn out to be it. That hold is
@@ -56,7 +60,12 @@ private:
     std::map<uint32_t, std::string> byId_;
     std::map<uint32_t, std::string> idName_;    // the transfer's own name
     std::map<std::string, uint32_t> nameToId_;  // BrowseRsc names and aliases
-    std::map<std::string, uint32_t> byBase_;    // basename of the transfer's name -> id (latest wins)
+    std::map<uint32_t, std::string> pageName_;  // the last of those that may be held
+    void named(const std::string& name, uint32_t id);
+    // Basename of the transfer's name -> id: the file whose unnamed record is the latest, then the latest to land.
+    std::map<std::string, uint32_t> byBase_;
+    std::map<uint32_t, uint64_t> unnamedAt_;  // when an id last had an unnamed record
+    uint64_t unnamed_ = 0;
     std::set<uint32_t> anonPending_;            // unnamed records whose bytes have not landed
     std::map<std::string, std::string> icons_;  // answered icon requests, by key
     std::set<std::string> iconsAsked_;

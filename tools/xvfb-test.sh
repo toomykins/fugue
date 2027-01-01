@@ -44,6 +44,7 @@ done
 DISPLAY=":$(head -n 1 "$dir/display")"
 export DISPLAY
 unset WAYLAND_DISPLAY        # nothing reaches the desktop's compositor either
+export DBUS_SESSION_BUS_ADDRESS=disabled:   # nor its portal, which shows file dialogs and opens links
 export LIBGL_ALWAYS_SOFTWARE=1
 
 "$@"

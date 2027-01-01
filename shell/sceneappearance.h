@@ -37,7 +37,7 @@ inline int resolvePlane(int wire, int parent = 0) {
 }
 struct SceneAppearance {
     int blend = 0, invisibility = 0;
-    uint16_t visFlags = 0;  // captured 516.1688 vars bit 0x2000, not appearanceFlags
+    uint16_t visFlags = 0;  // vars bit 0x2000, not appearanceFlags
     bool master = false, resetColor = false, resetAlpha = false;
     bool keepTogether = false, keepApart = false, fixedDir = false;
     ColorMatrix color = identityColor;
@@ -48,11 +48,9 @@ struct SceneAppearance {
         const uint32_t flags = fields.appearanceFlags;
         master = (flags & 0x10000000u) != 0;
         // image(icon) inherits, image(icon, dir=SOUTH/NORTH/...) fixes direction.
-        // Verified via 516.1688 wire captures, including dir=0 after construction:
-        // fixedDir survives that assignment; the separate 0x200 bit does not.
+        // dir=0 after construction clears the separate 0x200 bit, not fixedDir.
         fixedDir = (flags & 0x00020000u) != 0;
-        // Verified with isolated DM appearances and captured 0x26 records (516.1688),
-        // not by shifting DM constants. These reset only the supported RGBA inheritance.
+        // Wire bits too, not shifted DM constants. These reset only the supported RGBA inheritance.
         resetColor = (flags & 0x00400000u) != 0;
         resetAlpha = (flags & 0x00800000u) != 0;
         keepTogether = (flags & 0x04000000u) != 0;

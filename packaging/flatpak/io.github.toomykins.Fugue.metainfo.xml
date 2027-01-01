@@ -49,6 +49,18 @@
     <content_attribute id="social-chat">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.7.0" date="2027-01-01">
+      <description>
+        <p>On Linux, Fugue joins OpenDream servers: add one by its ss14:// address, as a guest or signed in with a Space
+        Station 14 account. The Sign in window holds your BYOND account and your Space Station 14 account side by side,
+        and the server's address decides which one is used. Files a game or its pages give you can be saved, files they ask
+        for can be picked, and questions from pages open in windows of Fugue's own. Walking far no longer makes the
+        picture stutter, and things shown through vis_contents stack as they do on the map.</p>
+        <p>Security: in the Flatpak, web pages of a game now run in a sandbox of their own, apart from your saved sign-ins and the
+        network, and the browser engine is a current one.</p>
+        <p>There is also an AppImage, for Linux systems without Flatpak.</p>
+      </description>
+    </release>
     <release version="0.6.1" date="2026-12-30">
       <description>
         <p>Fixes a bug that prevented some players from joining servers as guests. Account logins are unchanged.</p>

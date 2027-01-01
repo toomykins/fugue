@@ -84,6 +84,7 @@ private slots:
         QCOMPARE(QString::fromStdString(p.items[0].path), h.p(".fugue/identity-other"));
         QCOMPARE(QString::fromStdString(p.items[1].path), h.p(".fugue/identity-somekey"));
         QCOMPARE(QString::fromStdString(p.items[1].what), QString("Saved sign-in for somekey"));
+        QVERIFY(p.items[1].signIn == AccountKind::Byond && !p.items[1].ends && !p.items[2].signIn);
         QCOMPARE(QString::fromStdString(p.items[2].path), h.p(".fugue/qt/pager-guest"));
         QCOMPARE(QString::fromStdString(p.items[3].path), h.p(".fugue/rsc"));
         QCOMPARE(p.items[3].files, uint64_t(5));  // four resources + the old names log

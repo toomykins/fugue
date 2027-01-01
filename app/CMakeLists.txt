@@ -4,6 +4,9 @@ file(GLOB app_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_executable(fugue-qt ${app_srcs})
 target_link_libraries(fugue-qt PRIVATE fugue_shell fugue_audio fugue_net fugue_proto fugue_model fugue_skin fugue_canon fugue_account fugue_pager fugue_pager_ui
                       Qt6::Widgets Qt6::WebEngineWidgets Qt6::WebChannel)
+if(FUGUE_HAVE_OPENDREAM)
+  target_link_libraries(fugue-qt PRIVATE fugue_opendream_mode)
+endif()
 if(FUGUE_RELEASE)
   target_compile_definitions(fugue-qt PRIVATE FUGUE_RELEASE=1)   # no FUGUE_AUTO_* hooks, no pager --auto-join/--quit-after, disable core dumps
 endif()
@@ -58,6 +61,7 @@ if(UNIX AND NOT APPLE)
   endforeach()
   install(FILES "${_fugue_pkg}/${_fugue_id}.metainfo.xml" DESTINATION share/metainfo)
   install(FILES "${PROJECT_SOURCE_DIR}/LICENSE" DESTINATION share/doc/fugue RENAME copyright)
+  install(FILES "${PROJECT_SOURCE_DIR}/THIRD-PARTY-NOTICES.md" DESTINATION share/doc/fugue)
 endif()
 if(APPLE)
   # Use the deployment tool from the selected Qt, not another Qt installation on PATH.

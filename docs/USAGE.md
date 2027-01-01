@@ -18,8 +18,10 @@ On macOS, use `Fugue.app/Contents/MacOS/Fugue` in place of `fugue-qt`, or open t
   command that would run.
 * `pager -warm -join host:port` downloads the world's whole resource list into the cache and exits. The launcher
   window has the same action, **Download resources**.
-* `pager -login` signs in with a BYOND account. The password comes from `$FUGUE_BYOND_PASSWORD` or a prompt and is
-  stored nowhere. The launcher window has the same sign-in.
+* `pager -login -account <key>` signs in with a BYOND account, `pager -logout` signs out. With `-ss14` both mean the Space
+  Station 14 account: `pager -login -ss14 -account <name>` and `pager -logout -ss14`. The password, and an SS14 account's
+  two-factor code, come from the environment (see below) or a prompt and are stored nowhere. The launcher window has the
+  same; see [Accounts](#accounts).
 * `pager -install-desktop` adds Fugue to the Linux application menu and makes it the handler for `byond://` links. It
   writes only under `$XDG_DATA_HOME` (default `~/.local/share`). On Windows it registers the URL handler under
   `HKEY_CURRENT_USER\Software\Classes\byond` instead (no administrator rights or Start menu shortcut), as
@@ -28,16 +30,47 @@ On macOS, use `Fugue.app/Contents/MacOS/Fugue` in place of `fugue-qt`, or open t
   On macOS, copy `Fugue.app` to Applications and open it to register `byond://` links instead.
 * Installed or symlinked under the name `dreamseeker`, the binary accepts DreamSeeker's own command line, for example
   `dreamseeker "byond://host:port" -pager`, so existing launch scripts and `byond://` handlers work.
-* Guests and signed-in players both work; signing in lets servers that require a BYOND key accept you.
+* `ss14://host[:port]` and `ss14s://host` are OpenDream servers (port 1212 and 443 when left out). Fugue
+  starts itself once more as `fugue-qt opendream`, which translates and opens the game window. Only Linux builds can do
+  this so far; others list such servers but cannot join them. No desktop entry makes Fugue the handler of `ss14://` links;
+  add such a server in the launcher, or give the address on the command line.
+* The page of an `ss14://` server in the launcher shows what the server says of itself: name, players, tags, description and
+  links, all as plain text. It also says when the server runs an engine version that this Fugue does not know, since joining
+  it would fail. Fugue asks the server when you open its page or add it, at most once a minute, and never in the background.
 * A game started from the launcher, or as `dreamseeker`, plays as the signed-in account. `client --connect`,
   and `--state-dir` runs play as a guest unless `--account` names one.
 * Closing the launcher window while a game runs hides it to a tray icon (Open Fugue, Exit) and the game keeps running;
   the window comes back when the game ends. A desktop with no tray, such as GNOME without an AppIndicator extension,
   minimizes it instead. **Exit**, in the gear menu or the tray (or Cmd+Q on macOS), asks before it closes a running game.
-* Starting Fugue again, or clicking a `byond://` link, while the launcher runs shows the running launcher (and opens the
-  link there) instead of starting a second one.
-* Logout keeps the saved sign-in (`identity-<key>`); **Preferences > Clear cache** removes saved sign-ins, the
-  resource cache and the login-certificate cache, and keeps `pager.json` and the machine id.
+* Starting Fugue again, or clicking a link, while the launcher runs shows the running launcher (and opens the link there)
+  instead of starting a second one. If that one does not answer, Fugue waits
+  10 seconds at most and then goes on without it.
+* A link clicked while no launcher runs starts the game without the launcher window, if you are signed in with the account
+  that the server uses, or have chosen to play as a guest there. The launcher window opens instead when something is left for
+  you: you never chose, the sign-in has ended, **Sign in automatically when Fugue starts** is off (BYOND only), the link is
+  not the address of a server, or the settings cannot be read. It also opens after a game that ended with an error, and says so.
+  Without a display such a link does what `-join` does.
+* **Preferences > Clear cache** removes the saved sign-ins of both accounts, the remembered guest choices, downloaded game
+  resources and OpenDream files, the storage of web pages and the login keys (`cauth.txt`). It keeps `pager.json`, `key.txt`
+  and the machine ids. It also signs a saved SS14 account out at its account service, and says so if that did not work. It
+  is refused while a game runs.
+
+## Accounts
+
+`byond://` servers use a BYOND account and `ss14://` servers a Space Station 14 account. The two have nothing to do with each
+other: each has a row of its own under the server list, with **Sign in**, **Sign out** and **Play as guest**, and a server is
+only ever told of its own kind. You can play as a guest on servers that allow it.
+
+| | BYOND | Space Station 14 |
+|---|---|---|
+| How long a sign-in lasts | no end that Fugue knows of | until the day the launcher shows; joining a server renews it in time |
+| **Sign out** | the saved sign-in stays on this computer, so signing in again needs no password | the account is removed from this computer and signed out at the account service |
+| Signing in as somebody else | the other saved sign-ins stay | the account from before is signed out at the account service |
+| **Clear cache** | removes all saved sign-ins | as **Sign out** |
+
+An SS14 sign-in also ends when the account service does not accept it any more. Fugue finds that out at the next join and asks
+you to sign in again. If the service cannot be reached when an account is to be signed out, the account is removed from this
+computer all the same, and the launcher shows until when the sign-in stays valid at the service.
 
 ## Screenshots
 
@@ -56,7 +89,9 @@ captured.
 
 Fugue announces itself in two ways. Its `client.computer_id` always satisfies `text2num(computer_id) % 1000 == 523`, and
 `winget(src, null, "fugue-version")` answers `fugue-qt <version>` (a development build answers `fugue-qt <version>-dev`),
-where stock DreamSeeker answers the empty string. `winget` waits for the client's reply, so call it from a `spawn()`:
+where stock DreamSeeker answers the empty string. The rest of the computer id is made from the name of the player's key, so it
+is the same on every computer where that key is used and differs between keys on one computer; a guest's belongs to the
+installation. `winget` waits for the client's reply, so call it from a `spawn()`:
 
 ```dm
 /client/New()
@@ -79,7 +114,7 @@ The table uses `~` for this home directory:
 
 | Path | Contents |
 |---|---|
-| `~/.fugue/` | `pager.json` (server list, settings), `identity-<key>` (cached sign-ins), `key.txt`, `byond-sid` and `sid` (machine ids; `sid` is the one servers see, and lives under `$XDG_STATE_HOME/fugue/` when that is set), `cauth.txt` (login-certificate cache), `macros.dmf` and `macros/<host>_<port>/macros.dmf` (global and per-server user macros), `qt/` (launcher flags such as the remembered guest choice), `screenshots/` (automatic map PNGs), `rsc/<host>_<port>/` (the resource cache, one store per server), `audio.log`, `session.log` (why each game session ended), `client.log` |
+| `~/.fugue/` | `pager.json` (server list, settings), `identity-<key>` (cached sign-ins), `key.txt`, `byond-sid` and `sid` (machine ids; `sid` is the one servers see of a guest, and lives under `$XDG_STATE_HOME/fugue/` when that is set), `cauth.txt` (login-certificate cache), `macros.dmf` and `macros/<host>_<port>/macros.dmf` (global and per-server user macros), `qt/` (launcher flags such as the remembered guest choices), `opendream/` (`ss14-account`: the SS14 sign-in; the files that OpenDream servers sent), `screenshots/` (automatic map PNGs), `rsc/<host>_<port>/` (the resource cache, one store per server), `audio.log`, `session.log` (why each game session ended), `client.log` |
 | `~/.byond/cfg/key.txt` | an existing BYOND key, imported at sign-in. If that file exists, sign-in updates it in place. |
 
 ## Environment
@@ -95,8 +130,13 @@ A command-line flag, where one exists, wins.
 | `FUGUE_PAGER_CONFIG` | path of `pager.json` |
 | `FUGUE_BYOND_SID` | path of the `byond-sid` file |
 | `FUGUE_KEYTXT` | path of the `key.txt` to use |
+| `FUGUE_OPENDREAM` | another program for OpenDream servers, run as `<program> opendream ...` (default: `fugue-qt` itself) |
+| `FUGUE_SS14_AUTH` | another SS14 account service, https only except on this machine |
 | `FUGUE_CLIENT` | client binary the launcher starts (default: itself) |
-| `FUGUE_BYOND_PASSWORD` | sign-in password for `pager -login`; read from the environment only and never passed on to the client |
+| `FUGUE_BYOND_PASSWORD` | BYOND password for `pager -login`; never passed on to the client |
+| `FUGUE_SS14_PASSWORD` | SS14 password for `pager -login -ss14`; never passed on |
+| `FUGUE_SS14_CODE` | two-factor code for `pager -login -ss14`, used if the account needs one; never passed on |
+| `ROBUST_AUTH_TOKEN`, `ROBUST_AUTH_SERVER`, `ROBUST_AUTH_USERID` | an SS14 sign-in from another launcher; joins use it before the saved one, and Fugue does not save it |
 | `FUGUE_FONT_DIR` | a folder holding DreamSeeker's bitmap font files, looked in first (see below) |
 
 ## Map text fonts

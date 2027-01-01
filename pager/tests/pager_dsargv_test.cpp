@@ -211,7 +211,11 @@ private slots:
         QCOMPARE(chooseMode("fugue-qt", {"version"}, true).mode, std::string("version"));
         QCOMPARE(chooseMode("fugue-qt", {"webcheck"}, true).mode, std::string("webcheck"));
         QCOMPARE(chooseMode("dreamseeker", {"webcheck"}, true).mode, std::string("client"));  // a target to DreamSeeker
-        // --version wins in every mode; as DreamSeeker only when it is the sole argument.
+        const Mode od = chooseMode("fugue-qt", {"opendream", "--join", "ss14://h", "--", "x", "--version"}, true);
+        QCOMPARE(od.mode, std::string("opendream"));  // the --version is the command's that follows `--`
+        QCOMPARE(od.rest, (std::vector<std::string>{"--join", "ss14://h", "--", "x", "--version"}));
+        QCOMPARE(chooseMode("dreamseeker", {"opendream"}, true).mode, std::string("client"));
+        // --version wins in every other mode; as DreamSeeker only when it is the sole argument.
         for (bool rel : {true, false}) {
             QCOMPARE(chooseMode("fugue-qt", {"--version"}, rel).mode, std::string("version"));
             QCOMPARE(chooseMode("fugue-qt", {"pager", "--version"}, rel).mode, std::string("version"));

@@ -273,6 +273,10 @@ if(TARGET SDL3::SDL3)
   endif()
 endif()
 fugue_shell_test(shell_input    input_test)       # keys -> their macro bindings only, command routing
+fugue_shell_test(shell_filesaver filesaver_test)   # ftp() and run(): "Save As", the question before it, what may be opened
+if(TARGET filesaver_test)
+  target_compile_definitions(filesaver_test PRIVATE FUGUE_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
+endif()
 fugue_shell_test(shell_screenshot screenshot_test) # PNG saves, naming, default screenshot controls
 fugue_shell_test(shell_live     live_test)        # winset -> widgets, menu bar, skin button / menu commands, cross-thread sync
 fugue_shell_test(shell_browse   browse_test)      # browse(): popups, loopback origin, page<->client bridge, chat page
@@ -283,6 +287,18 @@ if(TARGET browse_test)
   fugue_add_test(shell_browse_runtime fugue_tests browse_runtime -o -,txt)
   # WebEngine start-up and page loads: portable, but outside the fast tier.
   set_tests_properties(shell_browse shell_browse_dock shell_browse_runtime PROPERTIES LABELS portable)
+endif()
+fugue_shell_test(shell_pagefiles pagefiles_test)  # files that pages give the player: downloads, showSaveFilePicker
+if(TARGET pagefiles_test)
+  set_tests_properties(shell_pagefiles PROPERTIES LABELS portable)
+endif()
+fugue_shell_test(shell_choosefile choosefile_test)  # files that pages ask for: <input type=file>, showOpenFilePicker
+if(TARGET choosefile_test)
+  set_tests_properties(shell_choosefile PROPERTIES LABELS portable)
+endif()
+fugue_shell_test(shell_pagecall pagecall_test 2)  # alert(), confirm(), prompt() of pages that go meanwhile
+if(TARGET pagecall_test)
+  set_tests_properties(shell_pagecall_1of2 shell_pagecall_2of2 PROPERTIES LABELS portable)
 endif()
 fugue_shell_test(shell_recipefiler recipefiler_test)  # browse_rsc runtime icons (DDMI recipes) filed for pages as PNG
 fugue_shell_test(shell_prompt   prompt_test)      # alert()/input() PromptHost, the INFO control's StatPanelWidget, paste in every key-taking widget

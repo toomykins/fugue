@@ -93,10 +93,12 @@ Mode chooseMode(const std::string& argv0, const std::vector<std::string>& args, 
     m.mode = (release && !m.asDreamSeeker) ? "pager" : "client";
     m.rest = args;
     if (!m.asDreamSeeker && !m.rest.empty() &&
-        (m.rest[0] == "pager" || m.rest[0] == "client" || m.rest[0] == "version" || m.rest[0] == "webcheck")) {
+        (m.rest[0] == "pager" || m.rest[0] == "client" || m.rest[0] == "version" || m.rest[0] == "webcheck" ||
+         m.rest[0] == "opendream")) {
         m.mode = m.rest[0];
         m.rest.erase(m.rest.begin());
     }
+    if (m.mode == "opendream") return m;  // its arguments end with another command line, which is not read here
     // --version is read in every mode, as the only argument when invoked as DreamSeeker (which has no such flag).
     const bool onlyArg = m.rest.size() == 1 && m.rest[0] == "--version";
     if (m.asDreamSeeker ? onlyArg : std::find(m.rest.begin(), m.rest.end(), "--version") != m.rest.end())

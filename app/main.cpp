@@ -24,7 +24,10 @@
 #include <functional>
 #include <cstdio>
 #include "fugue_version.h"
+#include "app/ownmemory.h"
 #include "app/sessionworker.h"
+#include "shell/filesaver.h"
+#include "shell/pagecall.h"
 #include "shell/gpubackend.h"
 #include "shell/browserpane.h"
 #include "shell/focusfilter.h"
@@ -54,11 +57,6 @@
 #include <QPointer>
 #include <signal.h>
 #include <cstdlib>
-#ifdef __linux__
-#include <sys/prctl.h>
-#elif defined(__APPLE__)
-#include <sys/resource.h>
-#endif
 #include "account/login.h"
 #include "account/records.h"
 #include "account/store.h"
@@ -85,14 +83,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         if (prefetchMain(argc, argv, &prc)) return prc;
     }  // --prefetch: headless cache warm-up, no QApplication
 #ifdef FUGUE_RELEASE
-#ifdef __linux__
-    // A release client holds a bearer token in memory: refuse ptrace and /proc/<pid>/{environ,mem} reads.
-    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
-#elif defined(__APPLE__)
-    // macOS has no PR_SET_DUMPABLE. Disable core dumps; debugger access is governed by macOS code signing.
-    const rlimit noCore{0, 0};
-    setrlimit(RLIMIT_CORE, &noCore);
-#endif
+    fugue::closeOwnMemory();  // it holds a bearer token
 #endif
     // Both MUST precede QApplication: byond:// interception and the shared GL context WebEngine wants.
     fugue::shell::registerSchemes();
@@ -589,6 +580,7 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     fugue::shell::PromptHost prompts(&win);
     QObject::connect(&worker, &SessionWorker::promptRequested, &prompts, &fugue::shell::PromptHost::present);
     QObject::connect(&worker, &SessionWorker::promptWithdrawn, &prompts, &fugue::shell::PromptHost::withdraw);
+    QObject::connect(&worker, &SessionWorker::promptsEnded, &prompts, &fugue::shell::PromptHost::clear);
     QObject::connect(&prompts, &fugue::shell::PromptHost::accepted, &win,
                      [&](quint32 id, bool alert, const QString& t) { worker.postPromptAnswer(id, alert, t); });
     QObject::connect(&prompts, &fugue::shell::PromptHost::cancelled, &win,
@@ -600,6 +592,13 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
     QObject::connect(&prompts, &fugue::shell::PromptHost::argNone, &win, [&](quint32 id) { worker.postArgNone(id); });
     QObject::connect(&worker, &SessionWorker::browseHtml, &win, &fugue::shell::SkinWindow::showBrowse);
     QObject::connect(&worker, &SessionWorker::browseClosed, &win, &fugue::shell::SkinWindow::closeBrowse);
+    fugue::shell::FileSaver saver(&win);
+    QObject::connect(&worker, &SessionWorker::saveFile, &saver, &fugue::shell::FileSaver::offer);
+    win.browseHost()->setFileSaver(&saver);
+    QObject::connect(&worker, &SessionWorker::promptsEnded, &win, [] { fugue::shell::PageCall::endAll(); });
+    QObject::connect(&worker, &SessionWorker::fileLost, &saver, &fugue::shell::FileSaver::lost);
+    QObject::connect(&saver, &fugue::shell::FileSaver::failed, &win,
+                     [&](const QString& html) { win.appendChat({"<font color=\"red\">" + html + "</font>"}); });
     QObject::connect(&worker, &SessionWorker::outputFile, &win, &fugue::shell::SkinWindow::showOutputFile);
     QObject::connect(&worker, &SessionWorker::pageCall, &win, &fugue::shell::SkinWindow::pageCall);
     QObject::connect(&worker, &SessionWorker::clientScript, &win, [&](const QString& script) {
