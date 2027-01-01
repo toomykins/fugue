@@ -13,6 +13,8 @@
 #include "shell/mappresentation.h"
 
 class QLabel;
+class QTimer;
+class QTouchEvent;
 class QRhi;
 class QRhiBuffer;
 class QRhiTexture;
@@ -44,6 +46,7 @@ public:
     void setMetricsVisible(bool visible);
     bool metricsVisible() const;
     QSize viewSize() const { return viewSize_; }
+    QSize sceneSize() const { return source_.size(); }
     // The graphics backend the widget is drawing with ("D3D11", "OpenGL", "Metal", "Vulkan"); empty before its
     // first frame.
     QString createdBackend() const;
@@ -93,8 +96,25 @@ private:
     void refreshHover();
     void leaveHover();
     void cancelGestures();
-    std::optional<MapPointer> gesturePointer(QMouseEvent*, Qt::MouseButton, const MapPointer&) const;
-    void moveGestures(QMouseEvent*);
+    std::optional<MapPointer> gesturePointer(QPointF position, QPoint global, Qt::KeyboardModifiers mods,
+                                             Qt::MouseButton button, const MapPointer& source) const;
+    void moveGestures(QPointF position, QPoint global, Qt::KeyboardModifiers mods, Qt::MouseButtons buttons);
+    void pressPointer(QPointF position, QPoint global, Qt::KeyboardModifiers mods, Qt::MouseButton button);
+    bool releasePointer(QPointF position, QPoint global, Qt::KeyboardModifiers mods, Qt::MouseButton button);
+#ifdef Q_OS_ANDROID
+    void touchEvent(QTouchEvent* event);
+    void touchLongPress();
+    void emitPinchNotches(QPointF centroid, QPointF global, Qt::KeyboardModifiers mods);
+    void resetTouchState();
+    enum class TouchMode { None, Pending, Dragging, LongPressed, Pinching, Suppressed };
+    TouchMode touchMode_ = TouchMode::None;
+    int touchId_ = -1;
+    int pinchId1_ = -1, pinchId2_ = -1;
+    QPointF touchStartPos_, touchLastPos_;
+    QPoint touchStartGlobal_, touchLastGlobal_;
+    qreal pinchLastDist_ = 0, pinchAccum_ = 1.0;
+    QTimer* touchTimer_ = nullptr;
+#endif
     bool hoverInside_ = false, hoverQueued_ = false;
     // The pointer has moved over the map since the last button release: only then is a still pointer picked again
     // when the map changes (stock 516.1689, tests/data/hover-world).

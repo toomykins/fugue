@@ -57,7 +57,11 @@ std::shared_ptr<const Clip> decodeMp3(ByteSpan b, std::string* err);
 // A file that would decode to more than this many bytes of float (frames x channels x 4: about 68 s of 44.1 kHz stereo) is
 // streamed, not decoded whole. A short effect stays a cached PCM clip; a song is decoded while it plays, so the clip
 // cache (player.cpp, 64 MB) holds its file, not 100 MB of float.
+#ifdef __ANDROID__
+constexpr size_t kStreamAboveBytes = size_t(8) << 20;
+#else
 constexpr size_t kStreamAboveBytes = size_t(24) << 20;
+#endif
 size_t streamThresholdBytes();                  // kStreamAboveBytes unless a test lowered it
 void setStreamThresholdForTests(size_t bytes);  // 0 restores the default
 // A tracker module as a streamed Clip. Refused as unsupported when this build has no libopenmpt (FUGUE_OPENMPT,

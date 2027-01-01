@@ -18,7 +18,7 @@ issue.
 ### dr_mp3
 
 * Files: `audio/third_party/dr_mp3.h` (unmodified, v0.7.5 as of `mackron/dr_libs` commit `7f032b9`, 2026-11-18; no
-  tagged release is newer), compiled in `audio/dr_mp3_impl.cpp`.
+  tagged release is newer), compiled in `audio/dr_mp3_impl.cpp`; its licence text is also kept in `packaging/android/assets/media/dr_mp3-LICENSE.txt`.
 * What: MP3 decoder (David Reid), based on minimp3 by lieff and others (https://github.com/lieff/minimp3, CC0).
 * Licence: dual-licensed, your choice of public domain (Unlicense) or MIT No Attribution. The full text of both is at
   the end of `dr_mp3.h`; Copyright 2023 David Reid.
@@ -144,6 +144,16 @@ SOFTWARE.
 * libopenmpt (optional, `FUGUE_OPENMPT`), OpenMPT developers: BSD-3-Clause, Copyright (c) 2004-2024 OpenMPT Project
   Developers and Contributors, and 1997-2003 Olivier Lapicque. Linked when found; built from the pinned release tarball and bundled
   in the Flatpak (`packaging/flatpak/io.github.toomykins.Fugue.yml`).
+  On Android it is linked statically (`FUGUE_OPENMPT=ON`) from the vcpkg port with a Fugue overlay
+  (`packaging/android/vcpkg/ports/libopenmpt`, triplet `packaging/android/vcpkg/triplets/arm64-android-rel.cmake`) that builds
+  libopenmpt 0.8.7 **without mpg123 (LGPL-2.1), libogg or libvorbis**. MOD/S3M/XM/IT and other tracker formats play, including
+  modules with MP3- or Vorbis-compressed samples and `.mo3` files: the overlay bundles minimp3 (CC0) and stb_vorbis (public
+  domain / MIT, as above) from OpenMPT's own source tree. The minimp3 CC0 text is appended to
+  `assets/media/libopenmpt-LICENSE.txt` (and, in the vcpkg port, to its `copyright` file). The only other dependency is the
+  Android system's zlib. Its BSD-3-Clause text ships in the app as `assets/media/libopenmpt-LICENSE.txt`.
+  (On Android the stb_vorbis symbols libopenmpt needs are resolved to Fugue's own stb_vorbis build: `audio/stb_vorbis_impl.cpp` also compiles the push-data API there.)
+  The overlay installs a marker file and the Android configure refuses any other libopenmpt (see `docs/BUILDING.md`).
+  The MP3 decoder (dr_mp3) and the MIDI synth are compiled into every desktop build and need no separate library.
 * SDL3 (optional, `FUGUE_GAMEPAD`), Sam Lantinga and the SDL contributors: zlib licence. Only its gamepad subsystem is
   used. Linked when found; a vcpkg build of it also carries bundled MIT, Apache-2.0 and BSD-3-Clause components.
 * libsodium, zstd and OpenSSL (optional, `FUGUE_OPENDREAM`, Linux only), for joining OpenDream servers. zlib is used there too.

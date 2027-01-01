@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Must equal android:enableOnBackInvokedCallback in AndroidManifest.xml. false = Back arrives as onBackPressed / KEYCODE_BACK
+         (targetSdk 34; Android 16 enforces predictive back only for targetSdk 36+). true = FugueActivity registers an
+         OnBackInvokedCallback instead (the platform offers no public getter for the manifest flag, hence this mirror). -->
+    <bool name="fugue_predictive_back">false</bool>
+</resources>

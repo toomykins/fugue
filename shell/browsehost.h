@@ -23,6 +23,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
+#ifdef Q_OS_ANDROID
+#include "shell/popupgeometry.h"
+#endif
 #include <QUrl>
 #include <functional>
 #include <memory>
@@ -57,9 +60,11 @@ public:
     std::shared_ptr<BrowseRscStore> store() const { return store_; }
     LocalOrigin* origin() { return origin_; }
     QWebEngineProfile* profile() const { return profile_; }
+#if FUGUE_HTML_WEBENGINE
     // Where the files go that pages give the player (shell/pagefiles.h); without it they are dropped.
     void setFileSaver(FileSaver* saver);
     PageFiles* pageFiles() const { return pageFiles_; }
+#endif
     void setLiveSkin(std::shared_ptr<skin::LiveSkin> live) { live_ = std::move(live); }
     // Set at shutdown: a popup closed afterwards is not closed by the player and runs no on-close.
     void setQuitting() { quitting_ = true; }
@@ -105,9 +110,19 @@ public:
     QJsonObject wingetObject(const QString& id, const QString& props) const;
     // One byond:// URL from a page, already parsed. Returns the JS the pane should evaluate ("" = none).
     QString handleCall(BrowserPane* from, const model::ByondUrl& u);
+#ifdef Q_OS_ANDROID
+    // Android popup sheets: re-clamp/raise every open sheet inside the SkinWindow client area after a resize,
+    // orientation change or skin rebuild; close the topmost visible sheet through the player-close path.
+    void layoutPopups();
+    void raisePopups();  // visible sheets back above skin contents (end of SkinWindow::apply)
+    bool closeTopPopupByPlayer(const char* why);
+    bool hasOpenPopup() const;
+#endif
 
 signals:
     void byondLink(const QUrl& url);                // a Topic for the world
+    void compactCommand(const QString& op);          // the compact stat page's own controls (shell/statbrowsercompact.cpp)
+    void compactStatusLabel(BrowserPane* source, quint64 document, const QString& label);
     void commandRequested(const QString& command);  // winset command=...
     void chatPageReady();
     void worldLink(const QString& url);  // a page link to another world (byond://host:port)
@@ -117,6 +132,7 @@ signals:
     void onCloseCommand(const QString& name, const QString& command);
 
 private:
+    bool compactPage() const;  // the anchor is a SkinWindow in the compact layout
     struct Slot {
         QString name, file, win;  // win: the skin window of a docked control
         BrowserPane* pane = nullptr;
@@ -135,7 +151,9 @@ private:
         bool byWindow = true;  // adoptControl
     };
     BrowserPane* makePane(QWidget* parent);
+#if FUGUE_HTML_WEBENGINE
     void openForPage(BrowserPane* opener, QWebEngineNewWindowRequest& request);
+#endif
     Slot* slotFor(const QString& window);
     const Slot* slotFor(const QString& window) const;
     void show(Slot& s, const QString& html);
@@ -152,7 +170,9 @@ private:
     QWidget* anchor_;
     QWebEngineProfile* profile_ = nullptr;
     QLockFile* storageLock_ = nullptr;
+#if FUGUE_HTML_WEBENGINE
     PageFiles* pageFiles_ = nullptr;
+#endif
     std::shared_ptr<BrowseRscStore> store_ = std::make_shared<BrowseRscStore>();
     LocalOrigin* origin_ = nullptr;
     std::shared_ptr<skin::LiveSkin> live_;
@@ -169,6 +189,12 @@ private:
     QHash<QString, QString> hub_;
     QString hubPath_;
     QSet<QString> dropLogged_;
+#ifdef Q_OS_ANDROID
+    QHash<QString, popupgeometry::UserState> androidUser_;  // what the user set this session, by window id (size, pos)
+#endif
+#if !FUGUE_HTML_WEBENGINE
+    QHash<QString, QString> openHtml_;  // HTML backend none: window -> html for HeadlessAcks::collect
+#endif
 };
 
 }  // namespace fugue::shell

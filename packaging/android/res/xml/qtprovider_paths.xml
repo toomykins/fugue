@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Qt's Android platform plugin uses this authority (".qtprovider": FileProvider.getUriForFile + ACTION_VIEW) when
+         QDesktopServices::openUrl is given a file:// URL. Only the dedicated "shared" subdirectories below can be
+         handed out that way, so a server-supplied file:// URL can never expose key.txt, identity files or logs from
+         the app-private data dir (the previous "/" roots covered all of it, plus external storage). The provider stays
+         exported=false, and Fugue also refuses file:// external links before they reach openUrl. -->
+    <files-path name="files_shared" path="shared/"/>
+    <cache-path name="cache_shared" path="shared/"/>
+</paths>

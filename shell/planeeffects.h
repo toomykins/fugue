@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#if defined(__ANDROID__)
+#include <compare>
+#endif
 #include <vector>
 #include <optional>
 #include "shell/staticaffine.h"
@@ -34,7 +37,40 @@ struct PlaneFilter {
     std::shared_ptr<const QImage> image;
     ColorMatrix material = identityColor;
     bool operator==(const PlaneFilter&) const = default;
+#if defined(__ANDROID__)
+    // Explicit lexicographic order in member order. libc++ (NDK r26) lacks a three-way comparison for std::array,
+    // which makes the defaulted operator<=> implicitly deleted there.
+    std::partial_ordering operator<=>(const PlaneFilter& o) const {
+        auto cmp = [](const auto& a, const auto& b) -> std::partial_ordering {
+            if (a < b) return std::partial_ordering::less;
+            if (b < a) return std::partial_ordering::greater;
+            return std::partial_ordering::equivalent;
+        };
+        auto arrayCmp = [&](const auto& a, const auto& b) -> std::partial_ordering {
+            for (size_t i = 0; i < a.size(); ++i)
+                if (auto c = cmp(a[i], b[i]); c != 0) return c;
+            return std::partial_ordering::equivalent;
+        };
+        if (auto c = cmp(kind, o.kind); c != 0) return c;
+        if (auto c = cmp(size, o.size); c != 0) return c;
+        if (auto c = cmp(grow, o.grow); c != 0) return c;
+        if (auto c = cmp(x, o.x); c != 0) return c;
+        if (auto c = cmp(y, o.y); c != 0) return c;
+        if (auto c = cmp(offset, o.offset); c != 0) return c;
+        if (auto c = cmp(radius, o.radius); c != 0) return c;
+        if (auto c = cmp(repeat, o.repeat); c != 0) return c;
+        if (auto c = cmp(falloff, o.falloff); c != 0) return c;
+        if (auto c = cmp(flags, o.flags); c != 0) return c;
+        if (auto c = arrayCmp(color, o.color); c != 0) return c;
+        if (const int c = source.compare(o.source); c != 0)
+            return c < 0 ? std::partial_ordering::less : std::partial_ordering::greater;
+        if (auto c = cmp(icon, o.icon); c != 0) return c;
+        if (auto c = cmp(image.get(), o.image.get()); c != 0) return c;
+        return arrayCmp(material, o.material);
+    }
+#else
     auto operator<=>(const PlaneFilter&) const = default;
+#endif
 };
 struct PlaneEffects {
     // Structural/transform admission. Unsupported filters are omitted instead

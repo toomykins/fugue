@@ -38,6 +38,7 @@
 #include "shell/mapmailbox.h"
 #include "shell/statpanelwidget.h"
 #include "skin/layout.h"
+#include "skin/compactlayout.h"
 #include "skin/liveskin.h"
 #include "skin/macro.h"
 
@@ -46,6 +47,7 @@ class QLineEdit;
 class QAction;
 class QMenuBar;
 class QToolButton;
+class QPushButton;
 class QLabel;
 
 namespace fugue::shell {
@@ -60,6 +62,11 @@ public:
     // Parses (into the live skin) and builds. Returns "" or the parse error (the previous skin stays).
     QString loadSkin(const std::string& dmf);
     bool hasSkin() const { return live_->loaded(); }
+    QRect clientWidgetRect() const { return QRect(0, menuBarHeight(), width(), clientHeight()); }
+    // Android: the on-screen keyboard covers this many bottom pixels; the skin client (and so the chat input bar) is laid out
+    // above it. Always 0 on desktop.
+    void setBottomInset(int px);
+    int bottomInset() const { return bottomInset_; }  // not a layout change by itself: the caller lays out
     // The window size that gives the skin its designed client area (menu bar and status strip included), or the client
     // area a winset of the main window's size has asked for since the skin was built: stock opens the skin at the size
     // a world sets in Login() (516.1689).
@@ -141,6 +148,21 @@ public:
     // One client-owned popup, shared with the optional menu-bar corner and retained across skin replacement.
     QMenu* clientMenu() const { return clientMenu_; }
     void toggleClientMenu();
+    // Compact mobile skin (shell/compactmode.h): whether it is on for this window, re-evaluated on a resize or when the
+    // player changes the setting. Android only unless FUGUE_COMPACT forces it.
+    bool compactActive() const { return compact_; }
+    void refreshCompact();
+    // Collapses the status pane so the chat has the whole side, or restores it; remembered across sessions.
+    void toggleStatusPane();
+    // The server the window shows changed (a link hop): the status pane takes the new server's remembered state (compact::setServer
+    // has already switched the keys).
+    void compactServerChanged();
+    // Android Back with a page's stat tab list open: asks the pages to close it. Invokable by name from the Back handler.
+    Q_INVOKABLE void closeCompactPageList();
+    bool statusCollapsedNow() const { return statusApplied_; }
+    bool statusToggleAvailable() const { return compact_ && statusKnown_; }
+    QPushButton* statusShowButton() const { return statusShow_; }
+    QWidget* compactMenuButton(const QString& firstButtonKey) const;
     // The system-menu button in the menu bar's top-left corner (nullptr until the skin has a menu bar).
     QToolButton* systemMenuButton() const { return sysBtn_; }
     // The main window's status strip along the bottom edge, below every control (0 when the skin's `statusbar` is
@@ -188,6 +210,7 @@ private:
     void updateTitle();
     void clearWidgets();
     void publishMapSizes();
+    void scheduleMapAutoFit(bool force = false);
     void rebuild(const skin::SkinSnapshot& s);
     void apply(const skin::SkinSnapshot& s);
     QWidget* makeWidget(const skin::Control& c);
@@ -197,6 +220,7 @@ private:
     skin::Rect clientRect() const;
     void syncStatusBar(const skin::SkinSnapshot& s);
     int chromeHeight() const { return menuBarHeight() + statusBarHeight(); }
+    int clientHeight() const { return std::max(0, height() - chromeHeight() - bottomInset()); }
     // The environment half of winget(client, null, ...) (skin/liveskin.cpp kGlobalParams): dpi, screen position, screen size.
     void publishClientEnv();
     void publishFocus(QWidget* now);  // liveskin.h setGuiFocus
@@ -225,6 +249,40 @@ private:
     std::map<std::string, QWidget*> widgets_;  // "window.name" -> widget (created lazily)
     std::map<std::string, std::string> types_;
     std::map<std::string, QWidget*> handles_;  // CHILD "window.elem" -> its SplitterHandle
+    // Compact mobile skin.
+    bool compact_ = false;
+    skin::MapAutoFitState mapAutoFit_;
+    bool mapAutoFitQueued_ = false;
+    std::string mapAutoFitPath_;
+    uint64_t mapAutoFitEpoch_ = 0;
+    uint64_t mapAutoFitRevision_ = 0;
+    uint64_t mapAutoFitToken_ = 0;
+    QSize mapAutoFitCachedMap_, mapAutoFitCachedScene_, mapAutoFitCachedClient_;
+    bool mapAutoFitCacheValid_ = false;
+    struct FoldedRow {
+        QWidget* button = nullptr;           // the menu button standing for the row
+        std::vector<std::string> members;    // the folded buttons' "window.name" keys, left to right
+        QStringList labels, commands;        // their texts and commands, in the same order
+    };
+    std::map<std::string, FoldedRow> folds_;  // by the first member's key
+    std::set<std::string> folded_;            // every folded button's key
+    void foldButtons(const skin::SkinSnapshot& s);
+    void unfoldButtons();
+    void applyCompactToPages();
+    skin::Splitter statusSplit_;
+    std::string statusPath_;
+    std::string statusBrowserKey_;
+    std::string statusInfoKey_;
+    std::string nativeStatusOwnerKey_;
+    int nativeToolbarRowHeight_ = 0;  // sourced from the skin's native top-row controls
+    bool nativeStatusToolbar_ = false;
+    QString statusTabLabel_;
+    bool statusFirst_ = true, statusKnown_ = false, statusApplied_ = false, statusPending_ = false;
+    QPushButton* statusShow_ = nullptr;  // status selector while shown; restore button while collapsed
+    QPushButton* statusHide_ = nullptr;  // separate compact collapse control while the selector is available
+    void placeStatusShowButton();
+    void applyStatusOfferToPages();
+    bool statusOfferedToPages_ = false;
     QWidget* map_ = nullptr;
     QSize mapViewSize_{0, 0};
     std::shared_ptr<MapMetrics> mapMetrics_ = std::make_shared<MapMetrics>();
@@ -258,6 +316,7 @@ private:
     BrowseHost* host_ = nullptr;
     QSize design_{640, 480};
     bool syncing_ = false, syncQueued_ = false;
+    int bottomInset_ = 0;  // the soft keyboard's height (setBottomInset)
 };
 
 }  // namespace fugue::shell

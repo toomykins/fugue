@@ -143,6 +143,14 @@ inline QByteArray gpuApi() { return gpuApi(qgetenv("FUGUE_GPU_BACKEND").toLower(
 // one is kept so its failure shows. A software winner is recorded in FUGUE_GPU_FALLBACK for the client to report.
 using GpuProbe = bool (*)(const QByteArray& backend);
 inline QByteArray settleGpuBackend(bool (*metalWorks)() = nullptr, GpuProbe canDraw = nullptr) {
+#if defined(Q_OS_ANDROID)
+    // Android cannot exec /proc/self/exe to probe backends; Qt's Android QRhiWidget path uses OpenGL ES here.
+    Q_UNUSED(metalWorks);
+    Q_UNUSED(canDraw);
+    qputenv("FUGUE_GPU_BACKEND", "opengl");
+    qputenv("QSG_RHI_BACKEND", "opengl");
+    return "opengl";
+#endif
     QByteArray backend = qgetenv("FUGUE_GPU_BACKEND").toLower();
     bool known = backend == "d3d11" || backend == "metal" || backend == "opengl" || backend == "vulkan";
 #if defined(Q_OS_WIN)

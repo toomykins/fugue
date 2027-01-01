@@ -232,6 +232,92 @@ link (at most one second game window). `pager -install-desktop`
 is not used on macOS. Settings and credentials remain under `~/.fugue`, as on Linux. BYOND CTRL macros use the physical
 Control key on macOS, not Command; paste and the browser find bar also take Command+V and Command+F.
 
+## Android (arm64, experimental)
+
+The Android client is a Qt Widgets app (`fugue-android`) packaged with `androiddeployqt`; the HTML surface is the platform
+WebView (`-DFUGUE_HTML_BACKEND=androidwebview`). Only `arm64-v8a` is built. Cross-compiling needs a **desktop host kit of
+the same Qt version** next to the Android kit.
+
+Prerequisites (versions that are known to work):
+
+* Qt 6.11.3: the `android_arm64_v8a` kit and the desktop host kit (`<Qt>/6.11.3/<host-kit>`, used as `QT_HOST_PATH`)
+* Android SDK with platform 34 or newer and current build-tools, and NDK r26b (`26.1.10909125`)
+* JDK 17, CMake 3.21 or newer, Ninja
+* vcpkg with `libjpeg-turbo:arm64-android` (`vcpkg install libjpeg-turbo:arm64-android`)
+
+Configure and build (set the environment first: `JAVA_HOME`, `ANDROID_HOME`; add the SDK `platform-tools` and `cmdline-tools`
+to `PATH`; `GRADLE_OPTS=-Dorg.gradle.daemon=false` avoids a lingering Gradle daemon):
+
+```bash
+cmake -S . -B build/android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=<NDK>/build/cmake/android.toolchain.cmake \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+  -DANDROID_SDK_ROOT=<SDK> -DANDROID_NDK_ROOT=<NDK> \
+  "-DCMAKE_PREFIX_PATH=<Qt>/6.11.3/android_arm64_v8a;<vcpkg>/installed/arm64-android" \
+  -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH \
+  -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH -DQT_FORCE_MIN_CMAKE_VERSION_FOR_USING_QT=3.21 \
+  -DQT_HOST_PATH=<Qt>/6.11.3/<host-kit> \
+  -DFUGUE_HEADLESS_ONLY=OFF -DFUGUE_HTML_BACKEND=androidwebview -DFUGUE_OPENMPT=OFF
+cmake --build build/android --target fugue-android
+cmake --build build/android --target fugue-android_make_apk
+```
+
+**Tracker music (MOD/S3M/XM/IT) on Android.** The configure line above ends in `-DFUGUE_OPENMPT=OFF`: that is an Android build
+*without tracker support* (the configure prints "Android build without tracker support"; the lobby's `.mod`/`.s3m`/`.xm`
+tracks stay silent). To include them, build Fugue's own libopenmpt first. It must be this one: the stock vcpkg `libopenmpt` port
+depends on mpg123 (LGPL-2.1), which cannot be linked statically into the app. The overlay in `packaging/android/vcpkg/`
+builds libopenmpt 0.8.7 with zlib only (no mpg123, libogg or libvorbis; MP3- and Vorbis-compressed module samples and `.mo3`
+use the decoders bundled in OpenMPT's source tree: minimp3 and stb_vorbis) and drops a marker file the configure checks:
+
+```bash
+# <vcpkg> = your vcpkg checkout (with ANDROID_NDK_HOME set to the NDK); <src> = this repository; <deps> = any directory
+<vcpkg>/vcpkg install libopenmpt:arm64-android-rel \
+  --overlay-ports=<src>/packaging/android/vcpkg/ports \
+  --overlay-triplets=<src>/packaging/android/vcpkg/triplets \
+  --x-install-root=<deps>
+# (if libopenmpt is already installed there from an older port-version: vcpkg remove libopenmpt:arm64-android-rel ... first)
+```
+
+Then add to the configure line (replacing `-DFUGUE_OPENMPT=OFF`):
+
+```bash
+  -DFUGUE_OPENMPT=ON \
+  -DOPENMPT_INCLUDE_DIR=<deps>/arm64-android-rel/include \
+  -DOPENMPT_LIBRARY=<deps>/arm64-android-rel/lib/libopenmpt.a \
+  -DFUGUE_OPENMPT_LINK_LIBS=z
+```
+
+Do not put `<deps>` itself on `CMAKE_PREFIX_PATH` (it also contains a static `libz.a` that `find_package(ZLIB)` would then
+prefer over Android's own). The configure **stops with an error** if the library it found is not the overlay build (no
+`share/libopenmpt/fugue-overlay.txt`, or a `libopenmpt.pc` that names mpg123), and also if it runs in vcpkg manifest mode
+(`vcpkg.json`, which lists libopenmpt) without `-DVCPKG_OVERLAY_PORTS=<src>/packaging/android/vcpkg/ports`. The result links
+libopenmpt statically (`readelf --needed` shows no libopenmpt/libmpg123); its BSD-3-Clause and the bundled minimp3 (CC0) notices
+ship in `assets/media/`. Without a vcpkg root, `-DFUGUE_OPENMPT=OFF` is always available.
+
+The APK is ``build/android/app/android-build/fugue-android.apk``. Without further options this is a debug-deployment build,
+signed with the Android debug key (fine for your own device and for `adb install`). Delete
+`build/android/app/android-build` before packaging again if you changed Java or resource files. The version name is the
+project version; a test build can append a suffix with `-DFUGUE_ANDROID_VERSION_SUFFIX=-port6`. The versionCode comes from the project version alone,
+so builds that differ only by suffix share a code and Android will not install one over another by code.
+
+**Release signing.** Add `-DCMAKE_BUILD_TYPE=Release -DFUGUE_RELEASE=ON -DQT_ANDROID_DEPLOYMENT_TYPE=Release
+-DQT_ANDROID_SIGN_APK=ON` to the configure line, and export your own keystore for the packaging step only:
+
+```bash
+export QT_ANDROID_KEYSTORE_PATH=<path-to-your.keystore>
+export QT_ANDROID_KEYSTORE_ALIAS=<alias>
+export QT_ANDROID_KEYSTORE_STORE_PASS=<password>   # prefer a secret store over typing it into a shell history
+export QT_ANDROID_KEYSTORE_KEY_PASS=<password>
+cmake --build build/android --target fugue-android_make_apk
+```
+
+A release APK is signed with a private key that is never committed. A build you sign yourself
+is a different app identity to Android (it will not update over, or be updated by, a differently signed install).
+Check a result with `apksigner verify --verbose --print-certs <apk>` and `aapt dump badging <apk>`.
+
+The host-side suites (`fugue_tests audio_gate backdecision browse clientmenu compact exitinfo gamepadmap imeinset input logredact popupgeometry`) build and run on the desktop;
+the Android-only code paths need a device.
+
 ## Tests
 
 Build first, then run the QtTest suites through CTest. **CTest does not

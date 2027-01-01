@@ -21,10 +21,17 @@ void applySkinMacros(const SkinWindow& win, FocusFilter& filt) {
 void worldSkinLoaded(SkinWindow& win, FocusFilter& filt, bool& sized) {
     win.syncFromLive();
     if (win.live()->loadedFrom(app::kDefaultSkin)) win.markBuiltinSkin();  // a world with no skin of its own
+#if defined(Q_OS_ANDROID)
+    // Android sizes the top-level window to QScreen::availableGeometry (and the world skin's anchors fill it); resizing
+    // to the desktop skin's designSize here would shrink the game to ~640 logical pixels and leave most of the phone
+    // blank. Mark sized so later paths agree with the fill.
+    sized = true;
+#else
     if (!sized) {
         win.resize(win.designSize());
         sized = true;
     }
+#endif
     applySkinMacros(win, filt);
 }
 

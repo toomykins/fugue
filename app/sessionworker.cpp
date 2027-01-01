@@ -33,6 +33,7 @@
 #include "model/world.h"
 #include "net/input.h"
 #include "net/reconnect.h"
+#include "pager/redact.h"
 #include "net/upload.h"
 #include "pager/target.h"
 #include "proto/enc_c2s_0002_input.h"
@@ -194,7 +195,12 @@ void SessionWorker::run() {
 }
 
 void SessionWorker::noteSessionEnd(const std::string& line) {
-    std::fprintf(stderr, "[session] ended %s\n", line.c_str());
+#ifdef Q_OS_ANDROID
+    if (line == "started") {
+        std::fprintf(stderr, "[session] started\n");
+    } else
+#endif
+        std::fprintf(stderr, "[session] ended %s\n", line.c_str());
     if (sessionLog_.empty()) return;
     std::error_code ec;
     const char* mode = std::filesystem::file_size(sessionLog_, ec) > (1u << 20) ? "w" : "a";
@@ -208,6 +214,11 @@ void SessionWorker::noteSessionEnd(const std::string& line) {
 }
 
 net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool afterReboot) {
+#ifdef Q_OS_ANDROID
+    // A run the system kills (swiping the app away, the low-memory killer) never reaches the line that ends it: log the
+    // start too, so session.log shows that it ran.
+    noteSessionEnd("started");
+#endif
     ++mapSession_;
     ++mapMenuToken_;
     struct MapChoice {
@@ -531,17 +542,17 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
             if (model::parseLinkFrame(body, lf)) {
                 if (lf.kind == model::LinkFrame::Topic) {
                     bool ok = s.sendInput(C2S::Topic, proto::enc::encodeTopic(lf.url));
-                    std::fprintf(stderr, "[link] topic %s %s\n", lf.url.substr(0, 120).c_str(),
+                    std::fprintf(stderr, "[link] topic %s %s\n", pager::redactSecretParams(lf.url).substr(0, 120).c_str(),
                                  ok ? "sent" : "NOT SENT");
                 } else if (lf.kind == model::LinkFrame::External) {
-                    std::fprintf(stderr, "[link] open %s\n", lf.url.substr(0, 200).c_str());
+                    std::fprintf(stderr, "[link] open %s\n", pager::redactSecretParams(lf.url).substr(0, 200).c_str());
                     emit externalLink(QString::fromStdString(lf.url));
                 } else if (lf.kind == model::LinkFrame::World) {
                     // Stock DreamSeeker joins the linked world in the same window, whichever world it is (pager/target.h
                     // refuses a hub name or a missing port). An identical skin keeps every control's state across it.
                     std::string why;
                     std::optional<std::string> t = pager::parseTarget(lf.url, &why);
-                    std::fprintf(stderr, "[link] world %s: %s\n", lf.url.substr(0, 200).c_str(),
+                    std::fprintf(stderr, "[link] world %s: %s\n", pager::redactSecretParams(lf.url).substr(0, 200).c_str(),
                                  t ? ("joining " + *t + " in this window").c_str() : why.c_str());
                     if (!t) {
                         emit localOutput(QString::fromStdString("Link not followed: " + why));
@@ -550,7 +561,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                         reconnect_ = true;
                     }
                 } else {
-                    std::fprintf(stderr, "[link] scheme not opened: %s\n", lf.url.substr(0, 200).c_str());
+                    std::fprintf(stderr, "[link] scheme not opened: %s\n", pager::redactSecretParams(lf.url).substr(0, 200).c_str());
                 }
             }
         } else if (type == S2C::Upload || type == S2C::UploadDone) {
@@ -1264,7 +1275,7 @@ net::SessionEnding SessionWorker::runSession(net::Session& s, bool first, bool a
                 }
             } else if (auto* tj = std::get_if<TopicJob>(&j)) {
                 bool ok = s.sendInput(C2S::Topic, proto::enc::encodeTopic(tj->href));
-                std::fprintf(stderr, "[input] topic %s %s\n", tj->href.substr(0, 120).c_str(),
+                std::fprintf(stderr, "[input] topic %s %s\n", pager::redactSecretParams(tj->href).substr(0, 120).c_str(),
                              ok ? "sent" : "NOT SENT");
             }
         }

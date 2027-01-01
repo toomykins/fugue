@@ -50,6 +50,12 @@ public:
     void removePage(const QString& file);
     bool hasPage(const QString& file) const { return pages_.contains(file); }
 
+    // Optional HTML injector for backends without a DocumentCreation script (Android native WebView): when a page is
+    // requested with the internal `__fuguePane`/`__fugueDocument` query parameters, the returned HTML snippet is
+    // inserted before the page's own scripts. The parameters are stripped before the Topic-query test.
+    using InjectorFn = std::function<QString(int pane, quint64 document)>;
+    void setInjector(InjectorFn f) { injector_ = std::move(f); }
+
     // A page's bridge call -> the JS to reply with. GUI thread.
     using BridgeFn = std::function<QString(int pane, const QByteArray& body)>;
     void setBridge(BridgeFn f) { bridge_ = std::move(f); }
@@ -88,6 +94,7 @@ private:
     QString secret_;
     QHash<QString, QByteArray> pages_;
     std::shared_ptr<BrowseRscStore> store_;
+    InjectorFn injector_;
     BridgeFn bridge_;
     Stats st_;
     std::vector<ConnP> held_;  // requests being held open, oldest first

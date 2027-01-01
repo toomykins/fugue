@@ -37,6 +37,14 @@ Download the latest build from the [releases page](https://github.com/toomykins/
   The app is not notarized, so the first launch is blocked: open System Settings → Privacy & Security and choose
   "Open Anyway", or run `xattr -dr com.apple.quarantine /Applications/Fugue.app`.
 
+### Android (experimental)
+
+This port is **experimental**, supports arm64 devices running Android 9 or newer, and has no official release builds. Build it
+yourself using [the Android instructions in docs/BUILDING.md](docs/BUILDING.md#android-arm64-experimental).
+
+It includes touch controls, gamepad support, native WebView panes, fullscreen display, BYOND sign-in, and audio playback.
+Known limits include incomplete BYOND input/UI parity; G3 world screens are placeholders, and find-in-page is a stub.
+
 ### Build from source
 
 Details and prerequisites are in [docs/BUILDING.md](docs/BUILDING.md):

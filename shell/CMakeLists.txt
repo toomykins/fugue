@@ -1,6 +1,8 @@
-# shell/: Qt Widgets + WebEngine UI layer. A STATIC library, not an
-# fugue_module OBJECT lib: it needs AUTOMOC and Qt6::Widgets/WebEngineWidgets. Only configured when those
-# components were found (top-level CMakeLists.txt), so the headless modules never depend on WebEngine.
+# shell/: Qt Widgets UI layer. A STATIC library, not a fugue_module OBJECT lib: it needs AUTOMOC and
+# Qt6::Widgets. The webengine HTML backend also needs Qt6::WebEngineWidgets/WebChannel; the none backend builds
+# inert placeholder panes with headless browser handshakes instead (browserpane_none.cpp/browsehost_none.cpp).
+# Only configured when the required components were found (top-level CMakeLists.txt), so headless modules never
+# depend on WebEngine.
 # Older Qt SDKs export GuiPrivate from Gui; newer SDKs provide it as a separate component.
 if(NOT TARGET Qt6::GuiPrivate)
   find_package(Qt6 6.7 REQUIRED COMPONENTS GuiPrivate)
@@ -12,6 +14,32 @@ file(GLOB shell_srcs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 if(NOT TARGET SDL3::SDL3)  # FUGUE_GAMEPAD (top-level CMakeLists.txt)
   list(FILTER shell_srcs EXCLUDE REGEX "/sdlgamepad\\.cpp$")
 endif()
+if(FUGUE_HTML_BACKEND STREQUAL "webengine")
+  list(FILTER shell_srcs EXCLUDE REGEX "/(browserpane|browsehost)_none\\.cpp$")
+  list(FILTER shell_srcs EXCLUDE REGEX "/browserpane_android\\.cpp$")
+  set(_shell_html_libs Qt6::WebEngineWidgets Qt6::WebChannel)
+elseif(FUGUE_HTML_BACKEND STREQUAL "androidwebview")
+  # BrowserPane is the native Android WebView wrapper (browserpane_android.cpp); BrowseHost stays the shared
+  # backend-neutral shell/browsehost.cpp with its profile pieces compiled out.
+  list(FILTER shell_srcs EXCLUDE REGEX "/(browserpane|browserpane_none|browsehost_none)\\.cpp$")
+  list(APPEND shell_srcs
+    ${CMAKE_CURRENT_SOURCE_DIR}/browserpane.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/browsehost.h)
+  set(_shell_html_libs "")
+else()
+  list(FILTER shell_srcs EXCLUDE REGEX "/(browserpane|browsehost)\\.cpp$")
+  list(FILTER shell_srcs EXCLUDE REGEX "/browserpane_android\\.cpp$")
+  list(APPEND shell_srcs
+    ${CMAKE_CURRENT_SOURCE_DIR}/browserpane_none.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/browsehost_none.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/browserpane.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/browsehost.h)
+  set(_shell_html_libs "")
+endif()
+if(NOT FUGUE_HTML_BACKEND STREQUAL "webengine")
+  # Pages' own file choosers and dialogs are QtWebEngine's (pagefiles.h, pagecall.h).
+  list(FILTER shell_srcs EXCLUDE REGEX "/(pagefiles|pagecall)\\.cpp$")
+endif()
 add_library(fugue_shell STATIC ${shell_srcs} ${CMAKE_CURRENT_SOURCE_DIR}/fugue.qrc)
 if(TARGET SDL3::SDL3)
   target_link_libraries(fugue_shell PRIVATE SDL3::SDL3)
@@ -19,7 +47,7 @@ if(TARGET SDL3::SDL3)
 endif()
 target_include_directories(fugue_shell PUBLIC ${PROJECT_SOURCE_DIR})
 # fugue_canon: model/json.cpp calls canon::str.
-target_link_libraries(fugue_shell PUBLIC fugue_skin fugue_render fugue_proto fugue_model fugue_net fugue_canon Qt6::Widgets Qt6::WebEngineWidgets Qt6::WebChannel Qt6::Network)
+target_link_libraries(fugue_shell PUBLIC fugue_skin fugue_render fugue_proto fugue_model fugue_net fugue_canon Qt6::Widgets ${_shell_html_libs} Qt6::Network)
 
 find_package(ZLIB REQUIRED) # bounded DMI PNG metadata decompression
 target_link_libraries(fugue_shell PRIVATE Qt6::GuiPrivate ZLIB::ZLIB)
@@ -28,6 +56,7 @@ qt_add_shaders(fugue_shell mapshaders
   GLSL "100es,120,150,300es,330"
   FILES shaders/grid.vert shaders/grid.frag shaders/sprite.vert shaders/sprite.frag)
 
+if(FUGUE_BUILD_TESTS)
 # Suites are compiled separately and linked into the shared test runner.
 set(CMAKE_AUTOMOC ON)
 # fugue_shell_test(<ctest name> <source stem> [<shards>])
@@ -273,6 +302,11 @@ if(TARGET SDL3::SDL3)
   endif()
 endif()
 fugue_shell_test(shell_input    input_test)       # keys -> their macro bindings only, command routing
+fugue_shell_test(shell_popupgeometry  popupgeometry_test)  # Android popup sheet: device px -> logical once, clamp inside client
+fugue_shell_test(shell_imeinset  imeinset_test)  # Android keyboard inset: native px -> logical once, docked/floating/hidden
+fugue_shell_test(shell_logredact  logredact_test)  # Android Logs/Copy redaction: accounts and secrets go, diagnostics stay
+fugue_shell_test(shell_exitinfo  exitinfo_test)  # Android Logs: previous-run exit info, trace excerpts, previous-run log tail, redaction of all of it
+fugue_shell_test(shell_backdecision  backdecision_test)  # Android Back: popup, quit confirmation, game screen, start dialog
 fugue_shell_test(shell_filesaver filesaver_test)   # ftp() and run(): "Save As", the question before it, what may be opened
 if(TARGET filesaver_test)
   target_compile_definitions(filesaver_test PRIVATE FUGUE_TEST_DATA_DIR="${PROJECT_SOURCE_DIR}/tests/data")
@@ -288,19 +322,26 @@ if(TARGET browse_test)
   # WebEngine start-up and page loads: portable, but outside the fast tier.
   set_tests_properties(shell_browse shell_browse_dock shell_browse_runtime PROPERTIES LABELS portable)
 endif()
-fugue_shell_test(shell_pagefiles pagefiles_test)  # files that pages give the player: downloads, showSaveFilePicker
-if(TARGET pagefiles_test)
-  set_tests_properties(shell_pagefiles PROPERTIES LABELS portable)
-endif()
-fugue_shell_test(shell_choosefile choosefile_test)  # files that pages ask for: <input type=file>, showOpenFilePicker
-if(TARGET choosefile_test)
-  set_tests_properties(shell_choosefile PROPERTIES LABELS portable)
-endif()
-fugue_shell_test(shell_pagecall pagecall_test 2)  # alert(), confirm(), prompt() of pages that go meanwhile
-if(TARGET pagecall_test)
-  set_tests_properties(shell_pagecall_1of2 shell_pagecall_2of2 PROPERTIES LABELS portable)
+if(FUGUE_HTML_BACKEND STREQUAL "webengine")
+  fugue_shell_test(shell_pagefiles pagefiles_test)  # files that pages give the player: downloads, showSaveFilePicker
+  if(TARGET pagefiles_test)
+    set_tests_properties(shell_pagefiles PROPERTIES LABELS portable)
+  endif()
+  fugue_shell_test(shell_choosefile choosefile_test)  # files that pages ask for: <input type=file>, showOpenFilePicker
+  if(TARGET choosefile_test)
+    set_tests_properties(shell_choosefile PROPERTIES LABELS portable)
+  endif()
+  fugue_shell_test(shell_pagecall pagecall_test 2)  # alert(), confirm(), prompt() of pages that go meanwhile
+  if(TARGET pagecall_test)
+    set_tests_properties(shell_pagecall_1of2 shell_pagecall_2of2 PROPERTIES LABELS portable)
+  endif()
 endif()
 fugue_shell_test(shell_recipefiler recipefiler_test)  # browse_rsc runtime icons (DDMI recipes) filed for pages as PNG
+fugue_shell_test(shell_compact  compact_test)     # compact mobile skin: when it is on, button rows, status pane, stat dropdown, statbrowser script
+if(TARGET compact_test)
+  # Loads WebEngine pages, like shell_browse: portable, outside the fast tier, and not beside other WebEngine suites.
+  set_tests_properties(shell_compact PROPERTIES LABELS portable RUN_SERIAL TRUE TIMEOUT 300)
+endif()
 fugue_shell_test(shell_prompt   prompt_test)      # alert()/input() PromptHost, the INFO control's StatPanelWidget, paste in every key-taking widget
 if(TARGET prompt_test AND NOT WIN32 AND NOT APPLE)
   target_compile_definitions(prompt_test PRIVATE FUGUE_TEST_X11_PRIMARY_SELECTION=1)
@@ -323,3 +364,4 @@ fugue_shell_test(shell_chaticons chaticons_test)  # \icon[x] in chat: the IMG ta
 
 # Development-tree suites that need this directory's test functions and backend lists (absent from the release repository).
 include(${PROJECT_SOURCE_DIR}/cmake/devshell.cmake OPTIONAL)
+endif()

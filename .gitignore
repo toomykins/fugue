@@ -3,3 +3,13 @@ build-*/
 /build.local.psd1
 __pycache__/
 *.pyc
+
+# Secrets / signing / build artifacts / state that must never be committed
+*.jks
+*.keystore
+local.properties
+*.apk
+*.aab
+*.idsig
+fugue.log
+session.log

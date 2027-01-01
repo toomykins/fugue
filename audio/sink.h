@@ -43,6 +43,10 @@ std::unique_ptr<Sink> openExecSink(const std::vector<std::string>& argv, std::st
 #ifdef __APPLE__
 std::unique_ptr<Sink> openCoreAudioSink(int rate, std::string* err);
 #endif
+#ifdef __ANDROID__
+// AAudio output (audio/androidsink.cpp); gated by audio/gate.h for app state and audio focus.
+std::unique_ptr<Sink> openAndroidSink(int rate, std::string* err);
+#endif
 // The Linux candidate list at `rate`, best first.
 std::vector<std::vector<std::string>> execPlayers(int rate);
 // Resolve a spec ("" = $FUGUE_AUDIO, then "auto"). Never nullptr: an unusable device is a NullSink plus `err` saying why.

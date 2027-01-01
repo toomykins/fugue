@@ -114,7 +114,8 @@ bool runSelf(const std::string& argv0, const std::vector<std::string>& args, boo
     ev.push_back(nullptr);
     std::fflush(nullptr);
     auto run = [&] {
-#ifdef __linux__
+// Android defines __linux__ too, but /proc/self/exe is not the app executable there.
+#if defined(__linux__) && !defined(__ANDROID__)
         ::close_range(3, ~0U, 0);
         ::execve("/proc/self/exe", av.data(), ev.data());
 #else

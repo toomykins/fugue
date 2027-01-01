@@ -18,6 +18,7 @@
 // pane's find bar and is consumed, so neither the page nor a world macro sees it. A macro never fires from a
 // browser pane (shell/focusfilter.h), and the bar is a `fugueZone=other` widget for the same reason.
 #pragma once
+#if FUGUE_HTML_WEBENGINE
 #include <QStringList>
 #include <functional>
 #include <QWebEnginePage>
@@ -146,3 +147,211 @@ private:
 };
 
 }  // namespace fugue::shell
+#elif FUGUE_HTML_WEBVIEW
+// FUGUE_HTML_BACKEND=androidwebview: native Android WebView wrapper (shell/browserpane_android.cpp + the Java helper
+// packaging/android/src/io/github/toomykins/fugue/FugueWebViewController.java). It implements the same BrowserPage /
+// BrowserPane surface as the WebEngine and none branches; the bridge is injected by LocalOrigin into served HTML.
+#include <QColor>
+#include <QStringList>
+#include <QUrl>
+#include <QVariant>
+#include <QWidget>
+#include <functional>
+#include <memory>
+
+class QWebEngineProfile;
+class QLineEdit;
+class QResizeEvent;
+class QShowEvent;
+class QHideEvent;
+
+namespace fugue::shell {
+
+class LocalOrigin;
+class BrowserPane;
+
+void registerSchemes();
+
+class BrowserPage : public QObject {
+    Q_OBJECT
+public:
+    explicit BrowserPage(BrowserPane* owner);
+    void setOrigin(LocalOrigin* o) { origin_ = o; }
+    QColor backgroundColor() const { return background_; }
+    void setBackgroundColor(const QColor& c);
+    QString title() const { return title_; }
+    QUrl url() const { return url_; }
+    void runJavaScript(const QString& js, const std::function<void(const QVariant&)>& cb = {});
+signals:
+    void byondLink(const QUrl& url);
+    void topicQuery(const QString& href);
+    void documentChanging();
+    void titleChanged(const QString& title);
+    void urlChanged(const QUrl& url);
+
+private:
+    friend class BrowserPane;
+    void setTitle(const QString& t);
+    void setUrl(const QUrl& u);
+    BrowserPane* owner_ = nullptr;
+    LocalOrigin* origin_ = nullptr;
+    QColor background_ = QColor(Qt::white);
+    QString title_;
+    QUrl url_;
+};
+
+class BrowserPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit BrowserPane(QWidget* parent = nullptr, QWebEngineProfile* profile = nullptr);
+    ~BrowserPane() override;
+    void showHtml(const QString& html);
+    BrowserPage* page() const { return page_; }
+    BrowserPage* bpage() const { return page_; }
+
+    void attachOrigin(LocalOrigin* o, int paneId);
+    int paneId() const { return paneId_; }
+    void openFile(const QString& file);
+    void setUrl(const QUrl& url);
+    void clear();
+    void callPage(const QString& fn, const QStringList& args);
+    void evalWhenReady(const QString& js);
+    void markReady();
+    bool ready() const { return ready_; }
+    quint64 document() const { return document_; }
+    int callsRun() const { return callsRun_; }
+    void setInputEnabled(bool enabled);
+    QString name;
+
+    std::function<bool()> findAllowed;
+    // Android: the WebView's main frame failed to load (the page's file is gone from the origin, an HTTP error with no
+    // body): called after logging, so the host can close the popup instead of leaving the system error page.
+    std::function<void(int code, const QString& url)> mainFrameFailed;
+    void openFind();
+    void closeFind();
+    void findNext(bool backward);
+    bool findOpen() const { return false; }
+    QLineEdit* findField() const { return nullptr; }
+    QString findStatus() const { return {}; }
+
+signals:
+    void byondLink(const QUrl& url);
+    void topicQuery(const QString& href);
+    void becameReady();
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
+    void showEvent(QShowEvent* e) override;
+    void hideEvent(QHideEvent* e) override;
+
+private:
+    friend class BrowserPage;
+    friend struct AndroidWebCallbacks;
+    struct Impl;
+    void flush();
+    void runJavaScript(const QString& js, const std::function<void(const QVariant&)>& cb);
+    void applyBackgroundColor(const QColor& c);
+    void loadToJava(const QString& url);
+    void setInputEnabledJava(bool enabled);
+    void nativeByondLink(const QString& url);
+    void nativeLocalQuery(const QString& url);
+    void nativeLocalNavigate(const QString& url);
+    void nativeExternalLink(const QString& url, bool gesture);
+    void nativeBlockedNavigation(const QString& url);
+    void nativePageStarted(const QString& url);
+    void nativePageFinished(const QString& url);
+    void nativeReceivedError(int code, const QString& description, const QString& url);
+    void nativeReceivedTitle(const QString& title);
+    void nativeUrlChanged(const QString& url);
+    void nativeConsoleMessage(const QString& message, const QString& source, int line);
+    void nativeJsResult(long long requestId, const QString& json);
+    void nativeFocusChanged(bool focused);
+    QString safeUrl(const QUrl& url) const;
+
+    std::unique_ptr<Impl> impl_;
+    BrowserPage* page_ = nullptr;
+    LocalOrigin* origin_ = nullptr;
+    int paneId_ = 0, callsRun_ = 0;
+    bool ready_ = false;
+    quint64 document_ = 0;
+    QStringList pending_;
+    qsizetype pendingChars_ = 0;
+};
+
+}  // namespace fugue::shell
+#else
+// FUGUE_HTML_BACKEND=none: inert placeholder widget preserving the interface SkinWindow uses. No WebEngine headers
+// or types are compiled; browse() pages are answered by BrowseHost's HeadlessAcks path (shell/browsehost_none.cpp).
+#include <QColor>
+#include <QStringList>
+#include <QUrl>
+#include <QWidget>
+#include <functional>
+
+class QWebEngineProfile;
+class QLineEdit;
+
+namespace fugue::shell {
+
+class LocalOrigin;
+
+void registerSchemes();
+
+class BrowserPage : public QObject {
+    Q_OBJECT
+public:
+    explicit BrowserPage(QObject* parent = nullptr);
+    void setOrigin(LocalOrigin* o) { (void)o; }
+    QColor backgroundColor() const { return background_; }
+    void setBackgroundColor(const QColor& c) { background_ = c; }
+signals:
+    void byondLink(const QUrl& url);
+    void topicQuery(const QString& href);
+    void documentChanging();
+
+private:
+    QColor background_ = QColor(Qt::white);
+};
+
+class BrowserPane : public QWidget {
+    Q_OBJECT
+public:
+    explicit BrowserPane(QWidget* parent = nullptr, QWebEngineProfile* profile = nullptr);
+    void showHtml(const QString& html);
+    BrowserPage* page() const { return page_; }
+    BrowserPage* bpage() const { return page_; }
+
+    void attachOrigin(LocalOrigin* o, int paneId);
+    int paneId() const { return paneId_; }
+    void openFile(const QString& file);
+    void callPage(const QString& fn, const QStringList& args);
+    void evalWhenReady(const QString& js);
+    void markReady();
+    bool ready() const { return ready_; }
+    quint64 document() const { return document_; }
+    int callsRun() const { return callsRun_; }
+    QString name;
+
+    std::function<bool()> findAllowed;
+    void openFind();
+    void closeFind();
+    void findNext(bool backward);
+    bool findOpen() const;
+    QLineEdit* findField() const { return nullptr; }
+    QString findStatus() const;
+
+signals:
+    void byondLink(const QUrl& url);
+    void topicQuery(const QString& href);
+    void becameReady();
+
+private:
+    BrowserPage* page_ = nullptr;
+    LocalOrigin* origin_ = nullptr;
+    int paneId_ = 0, callsRun_ = 0;
+    bool ready_ = false;
+    quint64 document_ = 0;
+};
+
+}  // namespace fugue::shell
+#endif

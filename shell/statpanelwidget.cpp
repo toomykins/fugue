@@ -1,13 +1,17 @@
 #include "shell/statpanelwidget.h"
+#include "shell/compacticons.h"
 #include <QApplication>
 #include <QCursor>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QTimer>
 #include <QPainter>
 #include <QStyledItemDelegate>
 #include <QMouseEvent>
+#include <QPushButton>
 #include <QTabBar>
+#include "shell/compactpopup.h"
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <cmath>
@@ -61,7 +65,34 @@ StatPanelWidget::StatPanelWidget(QWidget* parent) : QWidget(parent) {
     table_->setSelectionMode(QAbstractItemView::NoSelection);
     table_->setShowGrid(false);
     table_->setFocusPolicy(Qt::NoFocus);
+    tabButton_ = new QPushButton(this);
+    tabButton_->setObjectName("statTabDropdown");
+    tabButton_->setFocusPolicy(Qt::NoFocus);
+    tabButton_->setMinimumHeight(CompactListPopup::rowHeight(font()));
+    // A long tab name must not widen the pane past its slot in the skin: the button takes what the row leaves.
+    tabButton_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    tabButton_->setMinimumWidth(0);
+    tabButton_->setStyleSheet("text-align:left;padding-left:12px;padding-right:12px;");
+    tabButton_->hide();
+    connect(tabButton_, &QPushButton::clicked, this, [this] { openTabList(); });
+    statusToggle_ = new QPushButton(this);  // an up triangle (drawn): collapse the pane
+    statusToggle_->setIcon(compactIcon::make(compactIcon::Glyph::Up, fontMetrics().height(), statusToggle_->palette().buttonText().color()));
+    statusToggle_->setIconSize(QSize(fontMetrics().height(), fontMetrics().height()));
+    statusToggle_->setObjectName("statusToggle");
+    statusToggle_->setFocusPolicy(Qt::NoFocus);
+    statusToggle_->setToolTip(QStringLiteral("Hide status"));
+    statusToggle_->setAccessibleName(QStringLiteral("Hide status"));
+    statusToggle_->setFixedWidth(CompactListPopup::rowHeight(font()));
+    statusToggle_->setMinimumHeight(CompactListPopup::rowHeight(font()));
+    statusToggle_->hide();
+    connect(statusToggle_, &QPushButton::clicked, this, &StatPanelWidget::statusToggleRequested);
+    auto* strip = new QHBoxLayout;
+    strip->setContentsMargins(0, 0, 0, 0);
+    strip->setSpacing(4);
+    strip->addWidget(tabButton_, 1);
+    strip->addWidget(statusToggle_);
     l->addWidget(tabs_);
+    l->addLayout(strip);
     l->addWidget(table_, 1);
     // QTabBar moves its own selection on a click, but the model decides which tab is selected. A change the model did
     // not make becomes a request to the server, and is undone until the model's `selected` says otherwise.
@@ -212,6 +243,7 @@ void StatPanelWidget::setView(const StatView& v) {
         for (const QString& t : v.tabs) tabs_->addTab(t);
     }
     if (v.selected >= 0 && v.selected < tabs_->count()) tabs_->setCurrentIndex(v.selected);
+    updateTabButton();
     if (rowsChanged) rebuildRows();
     setting_ = false;
     // Stock 516.1689 (tests/data/hover-world panel tabempty, pboth tabs): another tab shown under a still pointer is
@@ -224,6 +256,49 @@ void StatPanelWidget::setView(const StatView& v) {
         if (hoverInside_)
             pickHover(table_->viewport()->mapFromGlobal(QCursor::pos()), QApplication::keyboardModifiers());
     }
+}
+
+void StatPanelWidget::setCompact(bool on) {
+    if (compact_ == on) return;
+    compact_ = on;
+    tabs_->setVisible(!on);
+    tabButton_->setVisible(on && !toolbarHosted_);
+    statusToggle_->setVisible(on && toggleOffered_ && !toolbarHosted_);
+    updateTabButton();
+}
+void StatPanelWidget::setToolbarHosted(bool on) {
+    if (toolbarHosted_ == on) return;
+    toolbarHosted_ = on;
+    tabButton_->setVisible(compact_ && !on);
+    statusToggle_->setVisible(compact_ && toggleOffered_ && !on);
+}
+void StatPanelWidget::setStatusToggleVisible(bool offered) {
+    toggleOffered_ = offered;
+    statusToggle_->setVisible(compact_ && offered && !toolbarHosted_);
+}
+void StatPanelWidget::updateTabButton() {
+    if (!compact_) return;  // setCompact(true) brings the button up to date
+    const bool has = view_.selected >= 0 && view_.selected < view_.tabs.size();
+    const QString text = has ? view_.tabs[view_.selected] : QStringLiteral("Stats");
+    const int iconPx = fontMetrics().height();
+    const QColor color = tabButton_->palette().buttonText().color();
+    const bool enabled = !view_.tabs.isEmpty();
+    if (text == tabButtonText_ && iconPx == tabButtonIconPx_ && color == tabButtonColor_ && enabled == tabButton_->isEnabled())
+        return;  // setView runs on every Stat() update; the pixmap is redrawn only when the button changed
+    tabButtonText_ = text;
+    tabButtonIconPx_ = iconPx;
+    tabButtonColor_ = color;
+    // The dropdown cue is a drawn down triangle (an icon), not a glyph the phone's font may lack.
+    tabButton_->setIcon(compactIcon::make(compactIcon::Glyph::Down, iconPx, color));
+    tabButton_->setIconSize(QSize(iconPx, iconPx));
+    tabButton_->setText(text);
+    tabButton_->setEnabled(enabled);
+}
+void StatPanelWidget::openTabList(QWidget* anchor) {
+    if (view_.tabs.isEmpty()) return;
+    CompactListPopup::open(anchor ? anchor : tabButton_, view_.tabs, view_.selected, [this](int i) {
+        if (i >= 0 && i < view_.tabs.size() && i != view_.selected) emit tabRequested(i);
+    });
 }
 
 void StatPanelWidget::rebuildRows() {

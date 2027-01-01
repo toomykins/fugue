@@ -15,7 +15,11 @@
 // A frame puts up to 64 KB per channel on the stack, and a macOS thread has 512 KB.
 #define STB_VORBIS_MAX_CHANNELS 6
 #define STB_VORBIS_NO_STDIO
+#ifndef __ANDROID__
 #define STB_VORBIS_NO_PUSHDATA_API
+#endif
+// Android: the statically linked libopenmpt (packaging/android/vcpkg overlay) decodes Vorbis-compressed module samples with the
+// push-data API of stb_vorbis and leaves those symbols undefined, so this one build of stb_vorbis provides both APIs.
 #include "audio/third_party/stb_vorbis.c"
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop

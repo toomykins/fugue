@@ -1,0 +1,9 @@
+Fugue media decoders (Android)
+
+MP3:      dr_mp3 v0.7.5 (public domain / MIT-0, on minimp3, CC0) - dr_mp3-LICENSE.txt
+Modules:  libopenmpt 0.8.7 (BSD-3-Clause), statically linked, built without mpg123, libogg and libvorbis - libopenmpt-LICENSE.txt
+          (also in that file: minimp3, CC0, bundled with OpenMPT for MP3-compressed module samples; Ogg Vorbis ones are decoded by
+          stb_vorbis, public domain / MIT, the same copy Fugue uses for .ogg)
+          (build recipe: packaging/android/vcpkg/ in the source tree and docs/BUILDING.md; no LGPL code is linked)
+MIDI:     see ../midi/NOTICE.txt
+Full list: THIRD-PARTY-NOTICES.md in the source tree.
