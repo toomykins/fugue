@@ -24,8 +24,8 @@
 #include <functional>
 #include <cstdio>
 #include "fugue_version.h"
-#include "app/ownmemory.h"
 #include "app/sessionworker.h"
+#include "app/websandbox.h"
 #include "shell/filesaver.h"
 #include "shell/pagecall.h"
 #include "shell/gpubackend.h"
@@ -66,6 +66,7 @@
 #include "pager/dsargv.h"
 #include "pager/launch.h"
 #include "pager/target.h"
+#include "pager/ui/display.h"
 #include "pager/worldlink.h"
 #include <optional>
 #include <set>
@@ -82,9 +83,6 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         int prc = 0;
         if (prefetchMain(argc, argv, &prc)) return prc;
     }  // --prefetch: headless cache warm-up, no QApplication
-#ifdef FUGUE_RELEASE
-    fugue::closeOwnMemory();  // it holds a bearer token
-#endif
     // Both MUST precede QApplication: byond:// interception and the shared GL context WebEngine wants.
     fugue::shell::registerSchemes();
     QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
@@ -104,6 +102,13 @@ int clientMain(int argc, char** argv) {  // called by app/launcher.cpp's main() 
         QSurfaceFormat format = QSurfaceFormat::defaultFormat();
         format.setSwapInterval(0);
         QSurfaceFormat::setDefaultFormat(format);
+    }
+    fugue::startWebEngine();
+    if (!fugue::webPagesSandboxed()) {
+        if (!qEnvironmentVariableIsEmpty("APPIMAGE"))
+            return fugue::webSandboxRefused(argc, argv, fugue::pager::displayNamed());
+        std::fprintf(stderr,
+                     "fugue: web pages run without Chromium's sandbox, as this system refuses user namespaces\n");
     }
     fugue::shell::installTrueTypeMetrics();  // MeasureText's TrueType faces (render/dsmaptext.h)
     fugue::shell::installMaptextGlyphs();    // map text glyphs (render/maptextpaint.h)

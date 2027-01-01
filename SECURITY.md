@@ -13,7 +13,9 @@
     pages without this sandbox, with the same access as Fugue itself, so please update.
   * The AppImage, the builds for Windows and macOS, and your own builds use Chromium's own sandbox. Some Linux systems forbid
     the user namespaces that it needs. The AppImage does not start there, and offers to add the permission for its own file
-    where the system has AppArmor; the permission stays in `/etc/apparmor.d` until you remove it. Setting `QTWEBENGINE_DISABLE_SANDBOX` makes it start, but
+    where the system has AppArmor; the permission stays in `/etc/apparmor.d` until you remove it. Your own build may
+    not start there either, or says on its error output that pages have less protection. Your own release builds of versions
+    before 0.7.0 did this everywhere, without saying so. Setting `QTWEBENGINE_DISABLE_SANDBOX` switches the sandbox off and
     gives pages the access that Fugue has. Do not do this if you join servers that you do not trust.
 * Passwords and two-factor codes are typed in the launcher, or read by `pager -login` from a prompt or from the environment
   variables `FUGUE_BYOND_PASSWORD`, `FUGUE_SS14_PASSWORD` and `FUGUE_SS14_CODE`. Fugue stores them nowhere, writes them to no

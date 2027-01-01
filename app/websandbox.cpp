@@ -1,4 +1,5 @@
 #include "app/websandbox.h"
+#include "app/ownmemory.h"
 
 #ifdef __linux__
 #include <sched.h>
@@ -6,12 +7,15 @@
 #include <unistd.h>
 #include <QPushButton>
 #include <QApplication>
+#include <QDir>
 #include <QFile>
 #include <QMessageBox>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QWebEngineProfile>
 #endif
 #include <cstdio>
+#include <memory>
 
 namespace fugue {
 
@@ -28,6 +32,12 @@ bool namespacesWork() {
     if (child == 0) _exit(unshare(CLONE_NEWUSER) == 0 && unshare(CLONE_NEWPID | CLONE_NEWNET) == 0 ? 0 : 1);
     int status = 0;
     return waitpid(child, &status, 0) != child || (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+// By whoever started Fugue.
+bool switchedOff() {
+    return !qEnvironmentVariableIsEmpty("QTWEBENGINE_DISABLE_SANDBOX") ||
+           qgetenv("QTWEBENGINE_CHROMIUM_FLAGS").split(' ').contains("--no-sandbox");
 }
 
 bool apparmorRestricts() {
@@ -58,11 +68,31 @@ QString addProfile(const std::string& profile) {
 
 }  // namespace
 
-bool webSandboxWorks() {
-    if (qEnvironmentVariableIsEmpty("APPIMAGE")) return true;
-    if (!qEnvironmentVariableIsEmpty("QTWEBENGINE_DISABLE_SANDBOX")) return true;
-    if (qgetenv("QTWEBENGINE_CHROMIUM_FLAGS").split(' ').contains("--no-sandbox")) return true;
-    return namespacesWork();
+bool webSandboxWorks() { return qEnvironmentVariableIsEmpty("APPIMAGE") || switchedOff() || namespacesWork(); }
+
+void startWebEngine() {
+    QWebEngineProfile::defaultProfile();
+#ifdef FUGUE_RELEASE
+    closeOwnMemory();  // it holds a bearer token
+#endif
+}
+
+bool webPagesSandboxed() {
+    if (switchedOff() || QFile::exists("/.flatpak-info")) return true;
+    const QString own = QFile::symLinkTarget("/proc/self/ns/user");
+    const QByteArray parent = "\nPPid:\t" + QByteArray::number(getpid()) + "\n";
+    for (const QString& pid : QDir("/proc").entryList({"[0-9]*"}, QDir::Dirs)) {
+        QFile status("/proc/" + pid + "/status"), command("/proc/" + pid + "/cmdline");
+        if (!status.open(QIODevice::ReadOnly) || !status.readAll().contains(parent)) continue;
+        if (!command.open(QIODevice::ReadOnly)) continue;
+        const QByteArrayList args =
+            command.readAll().replace('\0', ' ').split(' ');  // Chromium rewrites it with spaces
+        // The other one starts what Chromium does not sandbox this way, such as the GPU process.
+        if (!args.contains("--type=zygote") || args.contains("--no-zygote-sandbox")) continue;
+        const QString its = QFile::symLinkTarget("/proc/" + pid + "/ns/user");
+        return !its.isEmpty() && its != own;
+    }
+    return false;
 }
 
 int webSandboxRefused(int argc, char** argv, bool window) {
@@ -79,7 +109,8 @@ int webSandboxRefused(int argc, char** argv, bool window) {
                      profile.c_str());
     if (!window) return 1;
 
-    QApplication app(argc, argv);
+    std::unique_ptr<QApplication> app;
+    if (!qApp) app = std::make_unique<QApplication>(argc, argv);
     const bool canAdd = !profile.empty() && !QStandardPaths::findExecutable("pkexec").isEmpty();
     QMessageBox box(QMessageBox::Warning, "Fugue", what);
     box.setInformativeText(canAdd
@@ -101,6 +132,12 @@ int webSandboxRefused(int argc, char** argv, bool window) {
 }
 #else
 bool webSandboxWorks() { return true; }
+bool webPagesSandboxed() { return true; }
+void startWebEngine() {
+#ifdef FUGUE_RELEASE
+    closeOwnMemory();  // it holds a bearer token
+#endif
+}
 int webSandboxRefused(int, char**, bool) { return 1; }
 #endif
 
