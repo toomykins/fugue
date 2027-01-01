@@ -199,11 +199,11 @@ void FileSaver::add(File f) {
 void FileSaver::showNext() {
     if (busy_ || files_.empty()) return;
     busy_ = true;
-    const File& f = files_.front();
 #ifdef Q_OS_ANDROID
     // The copy is not under the FileProvider's paths, so no app could open it: a file is only saved.
     const QString kind;
 #else
+    const File& f = files_.front();
     const QString kind = f.action == "run" ? openableKind(f.name, f.data) : QString();
 #endif
     if (kind.isEmpty())
