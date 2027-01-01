@@ -76,7 +76,9 @@ private slots:
         const auto unset = qScopeGuard([] { qunsetenv("FUGUE_OPENDREAM"); });
         QCOMPARE(openDreamHelper(self, true), self);  // names nothing
         write(QString::fromStdString(helper_), "x");
+#ifndef WIN32                                                   // where the ending alone says it
         QCOMPARE(openDreamHelper(self, false), std::string());  // not a program
+#endif
         platform::chmod(helper_.c_str(), 0755);
         QCOMPARE(openDreamHelper(self, true), helper_);
         QCOMPARE(openDreamHelper(self, false), helper_);
