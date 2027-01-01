@@ -1384,6 +1384,11 @@ window "chatpane"
             QVERIFY2(chat->geometry().bottom() < footerTop,
                      "actual-DMF chat/WebView must end before the native input and chat-button footer");
         };
+        // A layout with no foldable row deletes the Menu button and the next one with a row makes a new one: ask for the live one.
+        auto refreshMenu = [&] {
+            menu = qobject_cast<QPushButton*>(w.compactMenuButton("rpane.wikib"));
+            QVERIFY(menu);
+        };
         int leftMargin = -1, rightMargin = -1;
         auto checkToolbarCentered = [&](bool collapsed, bool checkRowGeometry = true) {
             fugue::skin::Rect pane;
@@ -1483,6 +1488,7 @@ window "chatpane"
         QTRY_COMPARE_WITH_TIMEOUT(w.size(), QSize(900, 400), 5000);  // the platform has applied it
         QCoreApplication::processEvents();
         w.syncFromLive();
+        refreshMenu();
         QCOMPARE(text->height(), nativeRowHeight);
         QCOMPARE(infoMode->height(), nativeRowHeight);
         QCOMPARE(menu->height(), nativeRowHeight);
@@ -1510,6 +1516,7 @@ window "chatpane"
         QTRY_COMPARE_WITH_TIMEOUT(w.size(), QSize(834, 375), 5000);  // the platform has applied it
         QCoreApplication::processEvents();
         w.syncFromLive();
+        refreshMenu();
         checkToolbarCentered(true, false);
         assertChatAboveFooter();
         QVERIFY(!chat->geometry().intersects(QRect(status->geometry().topLeft(), status->geometry().size())));
